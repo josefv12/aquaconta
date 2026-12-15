@@ -1,0 +1,1 @@
+# Backend AquaConta\n\nFastAPI. Ejecuta `pip install -r requirements.txt` y `uvicorn app.main:app --reload --port 8000`. La API actual incluye health check; los módulos de negocio están pendientes.\n
