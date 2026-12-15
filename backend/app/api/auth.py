@@ -1,4 +1,6 @@
 import hmac
+from datetime import date
+from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 import jwt
@@ -10,6 +12,8 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.accounting import Business
 from app.models.users import AppUser, BusinessMembership
+from app.models.accounting import AccountingPeriod
+from app.services.chart_seed import seed_default_chart
 from app.schemas.auth import BootstrapRequest, LoginRequest, TokenResponse
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
@@ -40,6 +44,9 @@ def bootstrap(payload: BootstrapRequest, db: Session = Depends(get_db)) -> Token
         user = AppUser(email=payload.email, full_name=payload.full_name.strip(), password_hash=password_hasher.hash(payload.password))
         db.add_all([business, user])
         db.flush()
+        seed_default_chart(db, business.id)
+        local_today = datetime.now(ZoneInfo('America/Bogota')).date()
+        db.add(AccountingPeriod(business_id=business.id, period_year=local_today.year, period_month=local_today.month, status='OPEN'))
         membership = BusinessMembership(business_id=business.id, user_id=user.id, role="OWNER", is_active=True)
         db.add(membership)
         db.commit()
