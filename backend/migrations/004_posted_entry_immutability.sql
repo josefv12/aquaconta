@@ -7,23 +7,26 @@ DECLARE
     v_entry_id UUID;
     v_status VARCHAR(16);
 BEGIN
-    IF TG_OP = 'DELETE' THEN
-        v_entry_id := OLD.journal_entry_id;
-    ELSE
-        v_entry_id := NEW.journal_entry_id;
+    IF TG_OP IN ('UPDATE','DELETE') THEN
+        SELECT v.status INTO v_status
+        FROM journal_entries je
+        JOIN accounting_vouchers v ON v.business_id = je.business_id AND v.id = je.voucher_id
+        WHERE je.id = OLD.journal_entry_id;
+        IF v_status IN ('POSTED','REVERSED') THEN
+            RAISE EXCEPTION 'No se pueden modificar líneas de un comprobante contabilizado. Registre un reverso o ajuste.';
+        END IF;
     END IF;
-
-    SELECT v.status INTO v_status
-    FROM journal_entries je
-    JOIN accounting_vouchers v
-      ON v.business_id = je.business_id AND v.id = je.voucher_id
-    WHERE je.id = v_entry_id;
-
-    IF v_status IN ('POSTED','REVERSED') THEN
-        RAISE EXCEPTION 'No se pueden modificar líneas de un comprobante contabilizado. Registre un reverso o ajuste.';
+    IF TG_OP IN ('INSERT','UPDATE') THEN
+        SELECT v.status INTO v_status
+        FROM journal_entries je
+        JOIN accounting_vouchers v ON v.business_id = je.business_id AND v.id = je.voucher_id
+        WHERE je.id = NEW.journal_entry_id;
+        IF v_status IN ('POSTED','REVERSED') THEN
+            RAISE EXCEPTION 'No se pueden modificar líneas de un comprobante contabilizado. Registre un reverso o ajuste.';
+        END IF;
     END IF;
-
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
 END;
 $$;
 
@@ -47,7 +50,8 @@ BEGIN
         RAISE EXCEPTION 'No se puede modificar un asiento contabilizado. Registre un reverso o ajuste.';
     END IF;
 
-    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
 END;
 $$;
 
