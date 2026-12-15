@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import VouchersPage from './pages/VouchersPage'
 import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, Wallet } from 'lucide-react'
 
@@ -101,6 +102,6 @@ function AccountsPage({token}:{token:string}) {
   </>
 }
 
-function Metric({ title, value, icon, note, tone }: { title: string; value: string; icon: React.ReactNode; note: string; tone: string }) {
+function Metric({ title, value, icon, note, tone }: { title: string; value: string; icon: ReactNode; note: string; tone: string }) {
   return <div className="metric-card"><div className="metric-top"><span>{title}</span><div className={`metric-icon ${tone}`}>{icon}</div></div><strong>{value}</strong><small>{note}</small></div>
 }
