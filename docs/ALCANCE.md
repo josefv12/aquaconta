@@ -1,1 +1,28 @@
-# Alcance funcional de AquaConta\n\n## Objetivo\nSistema financiero y contable interno para la operación piscícola, independiente de Biofloc ERP.\n\n## Incluye\n- Dashboard financiero y consulta de ciclos activos e históricos.\n- Registro mensual de movimientos de empresa y por ciclo.\n- Contabilidad de partida doble: catálogo, comprobantes, diario, mayor, balance de prueba, cierres y estados financieros.\n- Caja, bancos, transferencias, conciliación bancaria.\n- Clientes, proveedores, cartera, obligaciones y pagos parciales.\n- Costos directos e indirectos por ciclo; conciliación de consumo operativo recibido desde Biofloc.\n- Activos, depreciación, aportes, retiros y préstamos.\n- Presupuestos, ejecución, escenarios y proyecciones.\n- Indicadores de liquidez, deuda, rentabilidad, eficiencia y reportes.\n- Auditoría, trazabilidad e integración unidireccional Biofloc → AquaConta.\n\n## Excluye\nDIAN, facturación electrónica, nómina electrónica y módulos tributarios o de cumplimiento legal.\n\n## Reglas\n- Movimiento registrado una sola vez. Compra, consumo, cosecha, venta y recaudo son hechos distintos.\n- El consumo operativo proviene de Biofloc; AquaConta no vuelve a capturarlo manualmente.\n- Gastos generales se registran una vez y se distribuyen manualmente entre ciclos con conciliación completa.\n- Proyecciones siempre separadas de resultados reales.\n- Una venta puede distribuirse entre cosechas y una cosecha entre ventas mediante asignaciones trazables.\n- Cierres mensuales contables independientes del cierre productivo.\n
+# Alcance funcional de AquaConta
+
+## Objetivo
+Sistema financiero y contable interno para la operación piscícola. Aplicación, API, autenticación y PostgreSQL independientes de Biofloc ERP.
+
+## Incluye
+- Dashboard financiero, ciclos activos e históricos.
+- Registro mensual financiero por ciclo y a nivel general.
+- Contabilidad de partida doble: catálogo, comprobantes, diario, mayor, balance de prueba, cierres y estados financieros.
+- Tesorería: caja, bancos, transferencias, recibos, pagos y conciliación.
+- Clientes, proveedores, cuentas por cobrar y pagar, pagos parciales.
+- Costos directos e indirectos por ciclo; importación y conciliación de consumo operativo Biofloc.
+- Activos, depreciación, aportes, retiros y préstamos.
+- Presupuestos, ejecución, escenarios y proyecciones.
+- Indicadores, informes, auditoría e integración Biofloc.
+
+## Excluye
+DIAN, facturación electrónica, nómina electrónica y módulos tributarios o de cumplimiento legal.
+
+## Reglas
+- Cada hecho económico se registra una sola vez.
+- Compra, consumo, cosecha, venta y recaudo son hechos separados.
+- Biofloc es fuente operativa; AquaConta no duplica inventario operativo.
+- Gastos generales se registran una vez y se distribuyen documentadamente entre ciclos.
+- Proyecciones separadas de resultados reales.
+- Una venta puede asignarse a varias cosechas y una cosecha a varias ventas.
+- Cierres contables mensuales independientes del cierre productivo.
+- Las correcciones contables se hacen mediante reversos o ajustes trazables.
