@@ -9,5 +9,6 @@ VALUES
     ('001', 'initial_accounting_core'),
     ('002', 'accounting_integrity'),
     ('003', 'authentication'),
-    ('004', 'posted_entry_immutability')
+    ('004', 'posted_entry_immutability'),
+    ('005', 'migration_tracking')
 ON CONFLICT (version) DO NOTHING;
