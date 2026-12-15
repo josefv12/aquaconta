@@ -1,0 +1,1 @@
+# Migraciones\n\nLas migraciones de este directorio pertenecen a AquaConta. Aplicar primero en desarrollo, respaldar antes de producción y mantener cada cambio como una nueva migración incremental. No ejecutar una migración parcialmente verificada sobre la base productiva.\n
