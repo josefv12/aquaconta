@@ -73,6 +73,7 @@ BEGIN
            OR NEW.source_system IS DISTINCT FROM OLD.source_system
            OR NEW.source_event_id IS DISTINCT FROM OLD.source_event_id
            OR NEW.created_at IS DISTINCT FROM OLD.created_at
+           OR NEW.posted_at IS DISTINCT FROM OLD.posted_at
            OR (OLD.status = 'REVERSED' AND NEW.status IS DISTINCT FROM OLD.status)
            OR (OLD.status = 'POSTED' AND NEW.status NOT IN ('POSTED','REVERSED')) THEN
             RAISE EXCEPTION 'Un comprobante contabilizado es inmutable; use un reverso o ajuste.';
