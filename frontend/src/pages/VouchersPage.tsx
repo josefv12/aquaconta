@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 import { Plus, Trash2, RefreshCw, FileText } from 'lucide-react'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
@@ -26,7 +27,7 @@ export default function VouchersPage({token}:{token:string}) {
   const debitTotal=lines.reduce((sum,line)=>sum+(Number(line.debit)||0),0)
   const creditTotal=lines.reduce((sum,line)=>sum+(Number(line.credit)||0),0)
   async function request(path:string,options:RequestInit={}) {
-    const response=await fetch(API_URL+path,{...options,headers:{...(options.headers||{}),Authorization:'Bearer '+token}})
+    const headers=new Headers(options.headers);headers.set('Authorization','Bearer '+token);const response=await fetch(API_URL+path,{...options,headers})
     const data=await response.json()
     if(!response.ok)throw new Error(data.detail||'No se pudo completar la operación.')
     return data
