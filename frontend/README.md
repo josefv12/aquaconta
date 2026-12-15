@@ -1,0 +1,1 @@
+# Frontend AquaConta\n\nReact + TypeScript + Vite. Ejecuta `npm install` y `npm run dev`. La interfaz actual es un prototipo navegable; los indicadores aún no están conectados a datos reales.\n
