@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react'
+import VouchersPage from './pages/VouchersPage'
 import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, Wallet } from 'lucide-react'
 
 type NavItem = { label: string; icon: typeof LayoutDashboard }
@@ -49,7 +50,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
       <div className="content">
-        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Panel principal" ? <>
+        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
         <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
         <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
