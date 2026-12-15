@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, Wallet } from 'lucide-react'
 
 type NavItem = { label: string; icon: typeof LayoutDashboard }
@@ -7,7 +7,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 const sections: { title: string; items: NavItem[] }[] = [
   { title: 'GENERAL', items: [{ label: 'Panel principal', icon: LayoutDashboard }, { label: 'Ciclos productivos', icon: Fish }] },
   { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }] },
-  { title: 'CONTABILIDAD', items: [{ label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
+  { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
 ]
 const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
 
@@ -49,15 +49,55 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
       <div className="content">
+        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
         <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
         <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
         <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Flujo de dinero</h2><p>Ingresos y egresos por periodo</p></div><span className="muted-tag">{period}</span></div><div className="empty-chart"><div className="chart-lines"><i/><i/><i/><i/></div><div className="chart-empty-content"><div className="chart-icon"><ChartNoAxesCombined size={23}/></div><b>Tu flujo financiero aparecerá aquí</b><span>Cuando registres movimientos, verás su evolución.</span></div></div><div className="legend"><span><i className="dot income"/>Ingresos</span><span><i className="dot expense"/>Egresos</span></div></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Resumen financiero por lote</p></div><button className="text-button" onClick={() => setActive('Ciclos productivos')}>Ver ciclos →</button></div><div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>Aún no hay ciclos sincronizados</b><span>Conecta Biofloc para consultar ciclos y costos.</span></div></section></div>
         <section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos registros financieros</p></div><button className="text-button" onClick={() => setActive('Movimientos')}>Ver movimientos →</button></div><div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos registrados todavía.</span></div></section>
         <footer>AquaConta <span>•</span> Gestión financiera y contable <span>•</span> COP</footer>
+        </> : <section className="panel module-placeholder"><div className="eyebrow">MÓDULO EN CONSTRUCCIÓN</div><h2>{active}</h2><p>Este módulo está en el plan de desarrollo de AquaConta. Seguiremos habilitándolo por etapas.</p></section>}
       </div>
     </main>
   </div>
+}
+
+
+type Account = { id: string; code: string; name: string; account_type: string; normal_balance: string; parent_id: string | null; is_postable: boolean; is_active: boolean }
+const accountTypes = [{value:'ASSET',label:'Activo'},{value:'LIABILITY',label:'Pasivo'},{value:'EQUITY',label:'Patrimonio'},{value:'REVENUE',label:'Ingreso'},{value:'EXPENSE',label:'Gasto'},{value:'PRODUCTION_COST',label:'Costo de producción'},{value:'COST_OF_SALES',label:'Costo de ventas'}]
+
+function AccountsPage({token}:{token:string}) {
+  const [accounts,setAccounts]=useState<Account[]>([])
+  const [loading,setLoading]=useState(true)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [code,setCode]=useState('')
+  const [name,setName]=useState('')
+  const [type,setType]=useState('ASSET')
+  const [balance,setBalance]=useState('D')
+  const [parent,setParent]=useState('')
+  const [postable,setPostable]=useState(true)
+  async function loadAccounts(){
+    setLoading(true);setError('')
+    try{const response=await fetch(API_URL+'/accounts',{headers:{Authorization:'Bearer '+token}});const data=await response.json();if(!response.ok)throw new Error(data.detail||'No se pudo consultar el plan de cuentas.');setAccounts(data as Account[])}
+    catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{void loadAccounts()},[token])
+  async function createAccount(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();setSaving(true);setError('');setNotice('')
+    try{const response=await fetch(API_URL+'/accounts',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({code,name,account_type:type,normal_balance:balance,parent_id:parent||null,is_postable:postable})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'No se pudo crear la cuenta.');setNotice('Cuenta '+data.code+' creada correctamente.');setCode('');setName('');setParent('');await loadAccounts()}
+    catch(err){setError(err instanceof Error?err.message:'Error al guardar.')}
+    finally{setSaving(false)}
+  }
+  return <><div className="page-heading"><div><div className="eyebrow">CONTABILIDAD</div><h1>Plan de cuentas</h1><p>Catálogo contable de tu empresa. Las cuentas principales agrupan las cuentas imputables.</p></div><span className="muted-tag">{accounts.length} cuentas</span></div>
+    {error&&<div className="login-error account-alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
+    <div className="accounts-layout"><section className="panel"><div className="panel-heading"><div><h2>Catálogo</h2><p>Cuentas contables y su naturaleza</p></div><button className="text-button" onClick={()=>void loadAccounts()}>Actualizar ↻</button></div>
+      {loading?<div className="table-empty">Cargando plan de cuentas…</div>:accounts.length===0?<div className="table-empty">No hay cuentas registradas.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Código</th><th>Cuenta</th><th>Tipo</th><th>Naturaleza</th><th>Uso</th></tr></thead><tbody>{accounts.map(a=><tr key={a.id} className={!a.is_postable?'account-parent':''}><td>{a.code}</td><td>{a.parent_id?'↳ ':''}{a.name}</td><td>{accountTypes.find(t=>t.value===a.account_type)?.label||a.account_type}</td><td>{a.normal_balance==='D'?'Débito':'Crédito'}</td><td>{a.is_postable?'Imputable':'Grupo'}</td></tr>)}</tbody></table></div>}
+    </section>
+    <section className="panel account-form-panel"><div className="panel-heading"><div><h2>Nueva cuenta</h2><p>Agrega una cuenta al catálogo</p></div></div><form className="account-form" onSubmit={createAccount}><label>Código<input value={code} onChange={e=>setCode(e.target.value)} placeholder="Ej. 1103" required maxLength={24}/></label><label>Nombre<input value={name} onChange={e=>setName(e.target.value)} placeholder="Nombre de la cuenta" required maxLength={160}/></label><label>Tipo<select value={type} onChange={e=>setType(e.target.value)}>{accountTypes.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></label><label>Naturaleza<select value={balance} onChange={e=>setBalance(e.target.value)}><option value="D">Débito</option><option value="C">Crédito</option></select></label><label>Cuenta agrupadora<select value={parent} onChange={e=>setParent(e.target.value)}><option value="">Sin cuenta padre</option>{accounts.filter(a=>!a.is_postable).map(a=><option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label><label className="check-label"><input type="checkbox" checked={postable} onChange={e=>setPostable(e.target.checked)}/> Permite registrar movimientos</label><button className="login-submit" disabled={saving}>{saving?'Guardando…':'Crear cuenta'}</button></form></section></div>
+  </>
 }
 
 function Metric({ title, value, icon, note, tone }: { title: string; value: string; icon: React.ReactNode; note: string; tone: string }) {
