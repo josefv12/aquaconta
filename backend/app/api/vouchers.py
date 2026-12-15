@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -65,7 +66,7 @@ def create_voucher(payload: VoucherCreate, ctx: AuthContext = Depends(get_auth_c
         raise HTTPException(status_code=409, detail="No fue posible guardar el comprobante por una restricción contable.")
 
 @router.post("/{voucher_id}/post", summary="Contabilizar comprobante")
-def post_voucher(voucher_id: str, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, str]:
+def post_voucher(voucher_id: UUID, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict[str, str]:
     if ctx.role not in WRITE_ROLES:
         raise HTTPException(status_code=403, detail="No tienes permisos para contabilizar comprobantes.")
     voucher = db.scalar(select(Voucher).where(Voucher.id == voucher_id, Voucher.business_id == ctx.business_id).with_for_update())
