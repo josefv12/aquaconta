@@ -553,3 +553,170 @@ def cash_flow(
         "movements": details,
         "note": "Clasificación preliminar por naturaleza de las cuentas contraparte; revisa las categorías en operaciones con múltiples contrapartidas.",
     }
+
+
+
+@router.get("/financial-indicators", summary="Indicadores financieros de liquidez, endeudamiento y rentabilidad")
+def financial_indicators(
+    as_of_date: date = Query(..., description="Fecha de corte para indicadores de balance"),
+    start_date: date = Query(..., description="Inicio del período de resultados"),
+    end_date: date = Query(..., description="Fin del período de resultados"),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="La fecha final no puede ser anterior a la inicial.")
+    if end_date > as_of_date:
+        raise HTTPException(status_code=422, detail="La fecha final del resultado no puede ser posterior a la fecha de corte.")
+
+    # Saldos acumulados hasta la fecha de corte, únicamente de comprobantes contabilizados.
+    balance_rows = db.execute(
+        posted_lines_query(ctx.business_id)
+        .where(JournalEntry.entry_date <= as_of_date)
+        .order_by(ChartOfAccount.code)
+    ).all()
+
+    balances: dict[str, dict] = {}
+    for row in balance_rows:
+        debit, credit = Decimal(row.debit), Decimal(row.credit)
+        balance = debit - credit if row.normal_balance == "D" else credit - debit
+        if row.account_type == "EQUITY" and row.normal_balance == "D":
+            balance = -balance
+        key = str(row.account_id)
+        if key not in balances:
+            balances[key] = {
+                "code": row.code,
+                "name": row.name,
+                "account_type": row.account_type,
+                "balance": Decimal("0.00"),
+            }
+        balances[key]["balance"] += balance
+
+    assets = sum((v["balance"] for v in balances.values() if v["account_type"] == "ASSET"), Decimal("0.00"))
+    liabilities = sum((v["balance"] for v in balances.values() if v["account_type"] == "LIABILITY"), Decimal("0.00"))
+    equity = sum((v["balance"] for v in balances.values() if v["account_type"] == "EQUITY"), Decimal("0.00"))
+
+    # En el plan base PUC, 11-14 agrupan activos corrientes y 21 pasivos corrientes.
+    current_assets = sum(
+        (v["balance"] for v in balances.values()
+         if v["account_type"] == "ASSET" and v["code"][:2] in {"11", "12", "13", "14"}),
+        Decimal("0.00"),
+    )
+    inventories = sum(
+        (v["balance"] for v in balances.values()
+         if v["account_type"] == "ASSET" and v["code"].startswith("14")),
+        Decimal("0.00"),
+    )
+    current_liabilities = sum(
+        (v["balance"] for v in balances.values()
+         if v["account_type"] == "LIABILITY" and v["code"].startswith("21")),
+        Decimal("0.00"),
+    )
+
+    # Resultado del período: mismas reglas y categorías del Estado de Resultados.
+    result_rows = db.execute(
+        posted_lines_query(ctx.business_id)
+        .where(JournalEntry.entry_date >= start_date, JournalEntry.entry_date <= end_date)
+    ).all()
+    result_totals = {
+        "REVENUE": Decimal("0.00"),
+        "EXPENSE": Decimal("0.00"),
+        "PRODUCTION_COST": Decimal("0.00"),
+        "COST_OF_SALES": Decimal("0.00"),
+    }
+    for row in result_rows:
+        if row.account_type in result_totals:
+            debit, credit = Decimal(row.debit), Decimal(row.credit)
+            amount = credit - debit if row.normal_balance == "C" else debit - credit
+            result_totals[row.account_type] += amount
+
+    revenue = result_totals["REVENUE"]
+    production_costs = result_totals["PRODUCTION_COST"]
+    cost_of_sales = result_totals["COST_OF_SALES"]
+    operating_expenses = result_totals["EXPENSE"]
+    gross_result = revenue - production_costs - cost_of_sales
+    operating_result = gross_result - operating_expenses
+    net_result = operating_result
+
+    def ratio(numerator: Decimal, denominator: Decimal) -> str | None:
+        if denominator <= 0:
+            return None
+        return str((numerator / denominator).quantize(Decimal("0.0001")))
+
+    def percent(numerator: Decimal, denominator: Decimal) -> str | None:
+        if denominator <= 0:
+            return None
+        return str(((numerator / denominator) * Decimal("100")).quantize(Decimal("0.01")))
+
+    def metric(value: Decimal | None, unit: str, reason: str | None = None) -> dict:
+        return {
+            "value": None if value is None else str(value),
+            "unit": unit,
+            "status": "INSUFFICIENT_DATA" if value is None else "AVAILABLE",
+            "reason": reason if value is None else None,
+        }
+
+    return {
+        "as_of_date": as_of_date.isoformat(),
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "currency": "COP",
+        "liquidity": {
+            "current_assets": money(current_assets),
+            "current_liabilities": money(current_liabilities),
+            "working_capital": money(current_assets - current_liabilities),
+            "current_ratio": metric(
+                Decimal(ratio(current_assets, current_liabilities)) if ratio(current_assets, current_liabilities) is not None else None,
+                "times",
+                "No hay pasivos corrientes positivos para calcular la razón corriente.",
+            ),
+            "quick_assets": money(current_assets - inventories),
+            "quick_ratio": metric(
+                Decimal(ratio(current_assets - inventories, current_liabilities)) if ratio(current_assets - inventories, current_liabilities) is not None else None,
+                "times",
+                "No hay pasivos corrientes positivos para calcular la prueba ácida.",
+            ),
+            "classification_note": "Activos corrientes identificados por prefijos PUC 11-14; inventarios por 14; pasivos corrientes por 21.",
+        },
+        "leverage": {
+            "total_assets": money(assets),
+            "total_liabilities": money(liabilities),
+            "total_equity": money(equity),
+            "debt_to_assets_percent": metric(
+                Decimal(percent(liabilities, assets)) if percent(liabilities, assets) is not None else None,
+                "percent",
+                "No hay activos totales positivos para calcular el endeudamiento.",
+            ),
+            "equity_to_assets_percent": metric(
+                Decimal(percent(equity, assets)) if percent(equity, assets) is not None else None,
+                "percent",
+                "No hay activos totales positivos para calcular la participación patrimonial.",
+            ),
+        },
+        "profitability": {
+            "revenue": money(revenue),
+            "gross_result": money(gross_result),
+            "operating_result": money(operating_result),
+            "net_result": money(net_result),
+            "gross_margin_percent": metric(
+                Decimal(percent(gross_result, revenue)) if percent(gross_result, revenue) is not None else None,
+                "percent",
+                "No hay ingresos positivos en el período.",
+            ),
+            "operating_margin_percent": metric(
+                Decimal(percent(operating_result, revenue)) if percent(operating_result, revenue) is not None else None,
+                "percent",
+                "No hay ingresos positivos en el período.",
+            ),
+            "net_margin_percent": metric(
+                Decimal(percent(net_result, revenue)) if percent(net_result, revenue) is not None else None,
+                "percent",
+                "No hay ingresos positivos en el período.",
+            ),
+        },
+        "limitations": [
+            "La clasificación de activos y pasivos corrientes usa prefijos del plan PUC base; debe revisarse si se crean cuentas con códigos distintos.",
+            "Rotación de cartera, rotación de proveedores y ciclo de conversión de efectivo requieren saldos promedio y datos auxiliares; no se estiman con la información actual.",
+            "Los indicadores son contables y no sustituyen análisis de caja proyectada ni evaluación financiera especializada.",
+        ],
+    }
