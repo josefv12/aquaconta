@@ -23,6 +23,48 @@ def money(value: Decimal | None) -> str:
     return str(value or Decimal("0.00"))
 
 
+def posted_lines_query(business_id: UUID):
+    return (
+        select(
+            ChartOfAccount.id.label("account_id"),
+            ChartOfAccount.code,
+            ChartOfAccount.name,
+            ChartOfAccount.account_type,
+            ChartOfAccount.normal_balance,
+            JournalEntry.entry_date,
+            JournalEntryLine.debit,
+            JournalEntryLine.credit,
+        )
+        .join(
+            JournalEntryLine,
+            and_(
+                JournalEntryLine.account_id == ChartOfAccount.id,
+                JournalEntryLine.business_id == business_id,
+            ),
+        )
+        .join(
+            JournalEntry,
+            and_(
+                JournalEntry.id == JournalEntryLine.journal_entry_id,
+                JournalEntry.business_id == business_id,
+            ),
+        )
+        .join(
+            Voucher,
+            and_(
+                Voucher.id == JournalEntry.voucher_id,
+                Voucher.business_id == business_id,
+            ),
+        )
+        .where(
+            ChartOfAccount.business_id == business_id,
+            ChartOfAccount.is_active.is_(True),
+            ChartOfAccount.is_postable.is_(True),
+            Voucher.status == "POSTED",
+        )
+    )
+
+
 @router.get("/trial-balance", summary="Balance de prueba por período")
 def trial_balance(
     accounting_period_id: UUID,
@@ -243,4 +285,140 @@ def general_ledger(
         "total_credit": money(total_credit),
         "closing_balance": money(running),
         "movements": movements,
+    }
+
+
+@router.get("/income-statement", summary="Estado de resultados por período")
+def income_statement(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="La fecha final no puede ser anterior a la inicial.")
+
+    rows = db.execute(
+        posted_lines_query(ctx.business_id)
+        .where(JournalEntry.entry_date >= start_date, JournalEntry.entry_date <= end_date)
+        .order_by(ChartOfAccount.code, JournalEntry.entry_date)
+    ).all()
+
+    totals = {
+        "REVENUE": Decimal("0.00"),
+        "EXPENSE": Decimal("0.00"),
+        "PRODUCTION_COST": Decimal("0.00"),
+        "COST_OF_SALES": Decimal("0.00"),
+    }
+    accounts: dict[str, dict] = {}
+    for row in rows:
+        account_type = row.account_type
+        if account_type not in totals:
+            continue
+        debit, credit = Decimal(row.debit), Decimal(row.credit)
+        amount = credit - debit if row.normal_balance == "C" else debit - credit
+        totals[account_type] += amount
+        key = str(row.account_id)
+        if key not in accounts:
+            accounts[key] = {
+                "account_id": key,
+                "code": row.code,
+                "name": row.name,
+                "account_type": account_type,
+                "amount": Decimal("0.00"),
+            }
+        accounts[key]["amount"] += amount
+
+    revenue = totals["REVENUE"]
+    operating_expenses = totals["EXPENSE"]
+    production_costs = totals["PRODUCTION_COST"]
+    cost_of_sales = totals["COST_OF_SALES"]
+    total_costs = production_costs + cost_of_sales
+    gross_result = revenue - total_costs
+    net_result = gross_result - operating_expenses
+
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "currency": "COP",
+        "revenue": money(revenue),
+        "production_costs": money(production_costs),
+        "cost_of_sales": money(cost_of_sales),
+        "total_costs": money(total_costs),
+        "gross_result": money(gross_result),
+        "operating_expenses": money(operating_expenses),
+        "net_result": money(net_result),
+        "accounts": [
+            {**item, "amount": money(item["amount"])}
+            for item in sorted(accounts.values(), key=lambda value: value["code"])
+        ],
+    }
+
+
+@router.get("/balance-sheet", summary="Balance general a una fecha")
+def balance_sheet(
+    as_of_date: date = Query(...),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    year_start = date(as_of_date.year, 1, 1)
+    rows = db.execute(
+        posted_lines_query(ctx.business_id)
+        .where(JournalEntry.entry_date <= as_of_date)
+        .order_by(ChartOfAccount.code)
+    ).all()
+
+    balances: dict[str, dict] = {}
+    current_result = Decimal("0.00")
+    for row in rows:
+        debit, credit = Decimal(row.debit), Decimal(row.credit)
+        signed = debit - credit if row.normal_balance == "D" else credit - debit
+        if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
+            if row.entry_date >= year_start:
+                current_result += (
+                    credit - debit if row.account_type == "REVENUE"
+                    else debit - credit
+                )
+            continue
+        if row.code == "3301":
+            continue
+        key = str(row.account_id)
+        if key not in balances:
+            balances[key] = {
+                "account_id": key,
+                "code": row.code,
+                "name": row.name,
+                "account_type": row.account_type,
+                "balance": Decimal("0.00"),
+            }
+        balances[key]["balance"] += signed
+
+    assets = [item for item in balances.values() if item["account_type"] == "ASSET"]
+    liabilities = [item for item in balances.values() if item["account_type"] == "LIABILITY"]
+    equity = [item for item in balances.values() if item["account_type"] == "EQUITY"]
+    total_assets = sum((item["balance"] for item in assets), Decimal("0.00"))
+    total_liabilities = sum((item["balance"] for item in liabilities), Decimal("0.00"))
+    total_equity_before_result = sum((item["balance"] for item in equity), Decimal("0.00"))
+    total_equity = total_equity_before_result + current_result
+    difference = total_assets - total_liabilities - total_equity
+
+    def serialize(items: list[dict]) -> list[dict]:
+        return [
+            {**item, "balance": money(item["balance"])}
+            for item in sorted(items, key=lambda value: value["code"])
+        ]
+
+    return {
+        "as_of_date": as_of_date.isoformat(),
+        "currency": "COP",
+        "assets": serialize(assets),
+        "total_assets": money(total_assets),
+        "liabilities": serialize(liabilities),
+        "total_liabilities": money(total_liabilities),
+        "equity": serialize(equity),
+        "current_year_result": money(current_result),
+        "total_equity": money(total_equity),
+        "total_liabilities_and_equity": money(total_liabilities + total_equity),
+        "accounting_equation_difference": money(difference),
+        "is_balanced": difference == Decimal("0.00"),
     }
