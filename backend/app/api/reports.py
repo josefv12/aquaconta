@@ -458,13 +458,6 @@ def cash_flow(
             ),
         )
         .join(
-            JournalEntry,
-            and_(
-                JournalEntry.id == JournalEntryLine.journal_entry_id,
-                JournalEntry.business_id == ctx.business_id,
-            ),
-        )
-        .join(
             Voucher,
             and_(
                 Voucher.id == JournalEntry.voucher_id,
