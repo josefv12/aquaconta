@@ -31,6 +31,8 @@ def posted_lines_query(business_id: UUID):
             ChartOfAccount.name,
             ChartOfAccount.account_type,
             ChartOfAccount.normal_balance,
+            ChartOfAccount.liquidity_classification,
+            ChartOfAccount.is_inventory,
             JournalEntry.entry_date,
             JournalEntryLine.debit,
             JournalEntryLine.credit,
@@ -393,6 +395,8 @@ def balance_sheet(
                 "code": row.code,
                 "name": row.name,
                 "account_type": row.account_type,
+                "liquidity_classification": row.liquidity_classification,
+                "is_inventory": row.is_inventory,
                 "balance": Decimal("0.00"),
             }
         balances[key]["balance"] += signed
@@ -610,20 +614,20 @@ def financial_indicators(
             ytd_result += credit - debit if row.account_type == "REVENUE" else debit - credit
     equity = equity_before_result + ytd_result
 
-    # En el plan base PUC, 11-14 agrupan activos corrientes y 21 pasivos corrientes.
+    # La clasificación de liquidez se define en cada cuenta, no se infiere del código.
     current_assets = sum(
         (v["balance"] for v in balances.values()
-         if v["account_type"] == "ASSET" and v["code"][:2] in {"11", "12", "13", "14"}),
+         if v["account_type"] == "ASSET" and v["liquidity_classification"] == "CURRENT"),
         Decimal("0.00"),
     )
     inventories = sum(
         (v["balance"] for v in balances.values()
-         if v["account_type"] == "ASSET" and v["code"].startswith("14")),
+         if v["account_type"] == "ASSET" and v["is_inventory"]),
         Decimal("0.00"),
     )
     current_liabilities = sum(
         (v["balance"] for v in balances.values()
-         if v["account_type"] == "LIABILITY" and v["code"].startswith("21")),
+         if v["account_type"] == "LIABILITY" and v["liquidity_classification"] == "CURRENT"),
         Decimal("0.00"),
     )
 
@@ -690,7 +694,7 @@ def financial_indicators(
                 "times",
                 "No hay pasivos corrientes positivos para calcular la prueba ácida.",
             ),
-            "classification_note": "Activos corrientes identificados por prefijos PUC 11-14; inventarios por 14; pasivos corrientes por 21.",
+            "classification_note": "Activos y pasivos corrientes según la clasificación configurada en cada cuenta; inventarios según la marca de inventario de la cuenta.",
         },
         "leverage": {
             "total_assets": money(assets),
@@ -729,7 +733,7 @@ def financial_indicators(
             ),
         },
         "limitations": [
-            "La clasificación de activos y pasivos corrientes usa prefijos del plan PUC base; debe revisarse si se crean cuentas con códigos distintos.",
+            "La clasificación de liquidez depende de los atributos configurados en cada cuenta; verifica esos atributos al crear o modificar el plan de cuentas.",
             "Rotación de cartera, rotación de proveedores y ciclo de conversión de efectivo requieren saldos promedio y datos auxiliares; no se estiman con la información actual.",
             "Los indicadores son contables y no sustituyen análisis de caja proyectada ni evaluación financiera especializada.",
         ],
