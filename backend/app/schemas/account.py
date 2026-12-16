@@ -37,3 +37,14 @@ class AccountOut(BaseModel):
     is_active: bool
 
     model_config = {"from_attributes": True}
+
+
+class AccountClassificationUpdate(BaseModel):
+    liquidity_classification: Literal["CURRENT","NON_CURRENT"] | None = None
+    is_inventory: bool | None = None
+
+    @model_validator(mode="after")
+    def require_at_least_one_field(self):
+        if not self.model_fields_set:
+            raise ValueError("Indica al menos una propiedad para actualizar.")
+        return self
