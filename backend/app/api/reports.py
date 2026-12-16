@@ -125,7 +125,8 @@ def trial_balance(
 
 @router.get("/general-ledger", summary="Libro mayor de una cuenta")
 def general_ledger(
-    account_id: UUID,
+    account_id: UUID | None = Query(None, description="UUID de la cuenta contable"),
+    account_code: str | None = Query(None, description="Código de la cuenta, por ejemplo 1101"),
     start_date: date = Query(...),
     end_date: date = Query(...),
     ctx: AuthContext = Depends(get_auth_context),
@@ -133,15 +134,25 @@ def general_ledger(
 ) -> dict:
     if end_date < start_date:
         raise HTTPException(status_code=422, detail="La fecha final no puede ser anterior a la inicial.")
+    if (account_id is None) == (account_code is None):
+        raise HTTPException(
+            status_code=422,
+            detail="Indica exactamente uno de estos parámetros: account_id o account_code.",
+        )
 
+    account_filter = (
+        ChartOfAccount.id == account_id
+        if account_id is not None
+        else ChartOfAccount.code == account_code.strip()
+    )
     account = db.scalar(
         select(ChartOfAccount).where(
-            ChartOfAccount.id == account_id,
+            account_filter,
             ChartOfAccount.business_id == ctx.business_id,
         )
     )
     if account is None:
-        raise HTTPException(status_code=404, detail="La cuenta contable no existe.")
+        raise HTTPException(status_code=404, detail="La cuenta contable no existe en esta empresa.")
 
     base = (
         select(
