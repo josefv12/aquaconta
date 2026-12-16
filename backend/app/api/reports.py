@@ -594,7 +594,21 @@ def financial_indicators(
 
     assets = sum((v["balance"] for v in balances.values() if v["account_type"] == "ASSET"), Decimal("0.00"))
     liabilities = sum((v["balance"] for v in balances.values() if v["account_type"] == "LIABILITY"), Decimal("0.00"))
-    equity = sum((v["balance"] for v in balances.values() if v["account_type"] == "EQUITY"), Decimal("0.00"))
+    equity_before_result = sum((v["balance"] for v in balances.values() if v["account_type"] == "EQUITY"), Decimal("0.00"))
+
+    # El patrimonio total incorpora el resultado acumulado del año hasta la fecha de corte,
+    # igual que el Balance General, sin depender del rango elegido para los márgenes.
+    year_start = date(as_of_date.year, 1, 1)
+    ytd_rows = db.execute(
+        posted_lines_query(ctx.business_id)
+        .where(JournalEntry.entry_date >= year_start, JournalEntry.entry_date <= as_of_date)
+    ).all()
+    ytd_result = Decimal("0.00")
+    for row in ytd_rows:
+        if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
+            debit, credit = Decimal(row.debit), Decimal(row.credit)
+            ytd_result += credit - debit if row.account_type == "REVENUE" else debit - credit
+    equity = equity_before_result + ytd_result
 
     # En el plan base PUC, 11-14 agrupan activos corrientes y 21 pasivos corrientes.
     current_assets = sum(
