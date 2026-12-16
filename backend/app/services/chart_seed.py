@@ -63,5 +63,5 @@ def seed_default_chart(db: Session, business_id: UUID) -> None:
         parents[code] = account
     db.flush()
     for code, name, account_type, normal_balance, parent_code in CHILDREN:
-        db.add(ChartOfAccount(business_id=business_id, code=code, name=name, account_type=account_type, normal_balance=normal_balance, parent_id=parents[parent_code].id, is_postable=True, is_active=True))
+        db.add(ChartOfAccount(business_id=business_id, code=code, name=name, account_type=account_type, normal_balance=normal_balance, parent_id=parents[parent_code].id, liquidity_classification=("CURRENT" if code[:2] in {"11", "12", "13", "14", "21"} else "NON_CURRENT") if account_type in {"ASSET", "LIABILITY"} else None, is_inventory=(account_type == "ASSET" and code.startswith("13")), is_postable=True, is_active=True))
     db.flush()
