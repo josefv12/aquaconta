@@ -1,3 +1,4 @@
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -36,7 +37,7 @@ def create_account(payload: AccountCreate, ctx: AuthContext = Depends(get_auth_c
 
 @router.patch("/{account_id}/classification", response_model=AccountOut, summary="Actualizar clasificación de liquidez e inventario")
 def update_account_classification(
-    account_id: str,
+    account_id: UUID,
     payload: AccountClassificationUpdate,
     ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
