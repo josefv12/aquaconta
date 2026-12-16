@@ -426,3 +426,137 @@ def balance_sheet(
         "accounting_equation_difference": money(difference),
         "is_balanced": difference == Decimal("0.00"),
     }
+
+
+@router.get("/cash-flow", summary="Estado de flujo de efectivo por período")
+def cash_flow(
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if end_date < start_date:
+        raise HTTPException(status_code=422, detail="La fecha final no puede ser anterior a la inicial.")
+
+    rows = db.execute(
+        select(
+            JournalEntry.id.label("entry_id"),
+            JournalEntry.entry_date,
+            JournalEntry.description.label("entry_description"),
+            Voucher.voucher_number,
+            ChartOfAccount.code,
+            ChartOfAccount.name,
+            ChartOfAccount.account_type,
+            JournalEntryLine.debit,
+            JournalEntryLine.credit,
+        )
+        .join(
+            JournalEntryLine,
+            and_(
+                JournalEntryLine.journal_entry_id == JournalEntry.id,
+                JournalEntryLine.business_id == ctx.business_id,
+            ),
+        )
+        .join(
+            JournalEntry,
+            and_(
+                JournalEntry.id == JournalEntryLine.journal_entry_id,
+                JournalEntry.business_id == ctx.business_id,
+            ),
+        )
+        .join(
+            Voucher,
+            and_(
+                Voucher.id == JournalEntry.voucher_id,
+                Voucher.business_id == ctx.business_id,
+            ),
+        )
+        .join(
+            ChartOfAccount,
+            and_(
+                ChartOfAccount.id == JournalEntryLine.account_id,
+                ChartOfAccount.business_id == ctx.business_id,
+            ),
+        )
+        .where(
+            JournalEntry.business_id == ctx.business_id,
+            JournalEntry.entry_date >= start_date,
+            JournalEntry.entry_date <= end_date,
+            Voucher.status == "POSTED",
+            ChartOfAccount.is_active.is_(True),
+        )
+        .order_by(JournalEntry.entry_date, Voucher.voucher_number, ChartOfAccount.code)
+    ).all()
+
+    entries: dict[str, list] = {}
+    for row in rows:
+        entries.setdefault(str(row.entry_id), []).append(row)
+
+    sections = {
+        "operating": Decimal("0.00"),
+        "investing": Decimal("0.00"),
+        "financing": Decimal("0.00"),
+    }
+    details = []
+    for entry_rows in entries.values():
+        cash_net = sum(
+            (Decimal(row.debit) - Decimal(row.credit))
+            for row in entry_rows
+            if row.code in {"1101", "1102"}
+        )
+        if cash_net == 0:
+            continue
+
+        counterpart_rows = [row for row in entry_rows if row.code not in {"1101", "1102"}]
+        if not counterpart_rows:
+            continue
+
+        # La clasificación usa la naturaleza de la cuenta contraparte.
+        # 15xx representa propiedad, planta y equipo; pasivos financieros
+        # y patrimonio corresponden a financiación.
+        weights: dict[str, Decimal] = {}
+        for row in counterpart_rows:
+            if row.code.startswith("15"):
+                category = "investing"
+            elif row.account_type in {"LIABILITY", "EQUITY"}:
+                category = "financing"
+            else:
+                category = "operating"
+            weight = abs(Decimal(row.debit) - Decimal(row.credit))
+            weights[category] = weights.get(category, Decimal("0.00")) + weight
+
+        total_weight = sum(weights.values(), Decimal("0.00"))
+        if total_weight == 0:
+            continue
+
+        allocated = Decimal("0.00")
+        categories = list(weights.items())
+        for index, (category, weight) in enumerate(categories):
+            amount = cash_net - allocated if index == len(categories) - 1 else (
+                cash_net * weight / total_weight
+            )
+            sections[category] += amount
+            allocated += amount
+
+        first = entry_rows[0]
+        details.append({
+            "date": first.entry_date.isoformat(),
+            "voucher_number": first.voucher_number,
+            "description": first.entry_description,
+            "cash_inflow": money(max(cash_net, Decimal("0.00"))),
+            "cash_outflow": money(max(-cash_net, Decimal("0.00"))),
+        })
+
+    net_change = sum(sections.values(), Decimal("0.00"))
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "currency": "COP",
+        "operating_cash_flow": money(sections["operating"]),
+        "investing_cash_flow": money(sections["investing"]),
+        "financing_cash_flow": money(sections["financing"]),
+        "net_change_in_cash": money(net_change),
+        "method": "DIRECT_APPROXIMATION_FROM_POSTED_CASH_AND_BANK_ENTRIES",
+        "movements": details,
+        "note": "Clasificación preliminar por naturaleza de las cuentas contraparte; revisa las categorías en operaciones con múltiples contrapartidas.",
+    }
