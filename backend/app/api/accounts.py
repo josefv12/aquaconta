@@ -23,7 +23,7 @@ def create_account(payload: AccountCreate, ctx: AuthContext = Depends(get_auth_c
             raise HTTPException(status_code=404, detail="La cuenta padre no existe en esta empresa.")
         if parent.is_postable:
             raise HTTPException(status_code=422, detail="Una cuenta imputable no puede tener cuentas hijas.")
-    account = ChartOfAccount(business_id=ctx.business_id, code=payload.code.strip(), name=payload.name.strip(), account_type=payload.account_type, normal_balance=payload.normal_balance, parent_id=payload.parent_id, is_postable=payload.is_postable, is_active=True)
+    account = ChartOfAccount(business_id=ctx.business_id, code=payload.code.strip(), name=payload.name.strip(), account_type=payload.account_type, normal_balance=payload.normal_balance, parent_id=payload.parent_id, liquidity_classification=payload.liquidity_classification, is_inventory=payload.is_inventory, is_postable=payload.is_postable, is_active=True)
     db.add(account)
     try:
         db.commit()
