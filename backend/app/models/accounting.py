@@ -63,7 +63,7 @@ class Voucher(Base):
     source_event_id: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    __table_args__ = (UniqueConstraint("business_id", "voucher_number"), UniqueConstraint("business_id", "id"), UniqueConstraint("business_id", "voucher_id"), CheckConstraint("voucher_type IN ('GENERAL','RECEIPT','PAYMENT','TRANSFER','ADJUSTMENT','REVERSAL','CLOSING')"), CheckConstraint("status IN ('DRAFT','POSTED','REVERSED','VOID')"))
+    __table_args__ = (UniqueConstraint("business_id", "voucher_number"), UniqueConstraint("business_id", "id"), CheckConstraint("voucher_type IN ('GENERAL','RECEIPT','PAYMENT','TRANSFER','ADJUSTMENT','REVERSAL','CLOSING')"), CheckConstraint("status IN ('DRAFT','POSTED','REVERSED','VOID')"))
 
 class JournalEntry(Base):
     __tablename__ = "journal_entries"
