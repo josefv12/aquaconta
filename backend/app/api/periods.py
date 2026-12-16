@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, func, select
@@ -36,7 +37,7 @@ def list_periods(
 
 @router.post("/{period_id}/close", summary="Cerrar período contable")
 def close_period(
-    period_id: str,
+    period_id: UUID,
     ctx: AuthContext = Depends(get_auth_context),
     db: Session = Depends(get_db),
 ) -> dict:
