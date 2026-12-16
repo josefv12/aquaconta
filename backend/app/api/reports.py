@@ -373,6 +373,10 @@ def balance_sheet(
     for row in rows:
         debit, credit = Decimal(row.debit), Decimal(row.credit)
         signed = debit - credit if row.normal_balance == "D" else credit - debit
+        # Las cuentas de retiros del propietario tienen saldo débito,
+        # pero reducen el patrimonio; se presentan con signo contrario.
+        if row.account_type == "EQUITY" and row.normal_balance == "D":
+            signed = -signed
         if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
             if row.entry_date >= year_start:
                 current_result += (
