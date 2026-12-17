@@ -7,7 +7,7 @@ from urllib.parse import quote
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -92,6 +92,63 @@ def list_documents(voucher_id: uuid.UUID, ctx: AuthContext = Depends(get_auth_co
         VoucherDocument.voucher_id == voucher_id,
     ).order_by(VoucherDocument.uploaded_at.desc())).all()
     return [_document_payload(doc) for doc in docs]
+
+
+@router.post("/upload", status_code=status.HTTP_201_CREATED, summary="Cargar un soporte directamente a Neon Storage")
+async def upload_document_direct(
+    voucher_id: uuid.UUID,
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    """Proxy seguro: el navegador envía el archivo a Render; Render lo guarda en Neon S3."""
+    if ctx.role not in WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="No tienes permisos para adjuntar documentos.")
+    _voucher(voucher_id, ctx, db)
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_TYPES:
+        raise HTTPException(status_code=415, detail="Tipo de archivo no permitido. Usa PDF, JPG, PNG o WEBP.")
+    raw = await file.read(MAX_SIZE + 1)
+    if not raw:
+        raise HTTPException(status_code=422, detail="El archivo está vacío.")
+    if len(raw) > MAX_SIZE:
+        raise HTTPException(status_code=413, detail="El archivo supera el límite de 10 MB.")
+    if not _matches_file_signature(content_type, raw[:12]):
+        raise HTTPException(status_code=422, detail="El contenido real del archivo no corresponde al formato declarado.")
+    original_name = PurePath((file.filename or "documento").replace("\\\\", "/")).name
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", original_name)[:180] or "documento"
+    object_key = f"{ctx.business_id}/{voucher_id}/{uuid.uuid4()}-{safe_name}"
+    storage = _storage()
+    try:
+        storage.put_object(
+            Bucket=BUCKET,
+            Key=object_key,
+            Body=raw,
+            ContentType=content_type,
+        )
+    except (BotoCoreError, ClientError) as exc:
+        raise HTTPException(status_code=502, detail="No fue posible guardar el documento en Neon Storage.") from exc
+    try:
+        doc = VoucherDocument(
+            business_id=ctx.business_id,
+            voucher_id=voucher_id,
+            file_name=original_name[:255],
+            content_type=content_type,
+            size_bytes=len(raw),
+            object_key=object_key,
+            uploaded_by=ctx.user_id,
+        )
+        db.add(doc)
+        db.commit()
+        db.refresh(doc)
+        return _document_payload(doc)
+    except Exception:
+        db.rollback()
+        try:
+            storage.delete_object(Bucket=BUCKET, Key=object_key)
+        except (BotoCoreError, ClientError):
+            pass
+        raise
 
 
 @router.post("/upload-url", summary="Generar URL segura para cargar un soporte")
