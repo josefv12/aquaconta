@@ -187,7 +187,7 @@ def biofloc_inventory_kardex(
             WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
               {product_filter}
         ), balances AS (
-            SELECT *, SUM(signed_quantity) OVER (PARTITION BY product_id ORDER BY event_date, source_id
+            SELECT *, SUM(signed_quantity) OVER (PARTITION BY product_id ORDER BY event_date, source_id::bigint
                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_quantity,
                    SUM(signed_value) OVER (PARTITION BY product_id ORDER BY event_date, source_id
                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_value
