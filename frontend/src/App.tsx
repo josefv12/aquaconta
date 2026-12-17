@@ -70,11 +70,13 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
+type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
 type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
 
 function BioflocIntegrationPage({token}:{token:string}) {
   const [data,setData]=useState<BioflocStatus|null>(null)
   const [inventory,setInventory]=useState<BioflocInventory|null>(null)
+  const [kardex,setKardex]=useState<BioflocKardex|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -90,6 +92,10 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const iv=await ir.json()
       if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
       setInventory(iv as BioflocInventory)
+      const kr=await fetch(API_URL+'/integrations/biofloc/inventory/kardex?limit=100',{headers:{Authorization:'Bearer '+token}})
+      const kv=await kr.json()
+      if(!kr.ok)throw new Error(kv.detail||'No se pudo consultar el kardex.')
+      setKardex(kv as BioflocKardex)
     }catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
     finally{setLoading(false)}
   }
@@ -129,6 +135,14 @@ function BioflocIntegrationPage({token}:{token:string}) {
         </div>
         <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Unidad</th><th>Comprado</th><th>Consumido</th><th>Existencia</th><th>Valor existencia</th></tr></thead><tbody>{(inventory?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{item.unit||"—"}</td><td>{Number(item.purchased_quantity).toLocaleString("es-CO")}</td><td>{Number(item.consumed_quantity).toLocaleString("es-CO")}</td><td>{Number(item.on_hand_quantity).toLocaleString("es-CO")}</td><td>{money.format(Number(item.on_hand_value))}</td></tr>)}</tbody></table></div>
         <p className="muted-tag">Valoración provisional basada en los costos registrados por Biofloc. No es todavía un saldo contable definitivo.</p>
+        <div className="panel-heading"><div><h3>Kárdex de movimientos recientes</h3><p>Últimos 100 movimientos; el saldo acumulado respeta fecha e identificador de origen.</p></div></div>
+        <div className="metric-grid">
+          <Metric title="Movimientos" value={String(kardex?.checks.movement_count??0)} icon={<Activity/>} note="Total importado" tone="blue"/>
+          <Metric title="Entradas de compra" value={String(kardex?.checks.purchase_receipts??0)} icon={<Package/>} note="Referencias DETALLE_COMPRA" tone="green"/>
+          <Metric title="Sin vínculo de ciclo" value={String(kardex?.checks.unlinked_non_purchase??0)} icon={<Activity/>} note="Excluye compras de inventario" tone="orange"/>
+        </div>
+        {(kardex?.checks.unknown_types??0)>0&&<div className="login-error account-alert">Hay movimientos con tipo no clasificado. La valoración requiere revisión.</div>}
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Producto</th><th>Movimiento</th><th>Referencia</th><th>Cantidad</th><th>Costo</th><th>Saldo cantidad</th></tr></thead><tbody>{(kardex?.items||[]).map(item=><tr key={item.source_id}><td>{item.event_date||'—'}</td><td>{item.product_name||('Producto '+item.product_id)}</td><td>{item.movement_type}</td><td>{item.reference_type||'—'} #{item.reference_id||'—'}</td><td>{item.quantity?Number(item.quantity).toLocaleString('es-CO')+' '+(item.unit||''): '—'}</td><td>{item.total_cost?money.format(Number(item.total_cost)):'—'}</td><td>{Number(item.running_quantity).toLocaleString('es-CO')} {item.unit||''}</td></tr>)}</tbody></table></div>
       </section>
       <section className="panel"><div className="panel-heading"><div><h2>Recursos importados</h2><p>Conteo de registros almacenados por tipo de recurso.</p></div></div><div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Recurso</th><th>Registros</th></tr></thead><tbody>{(data?.source_records||[]).map(r=><tr key={r.source_entity}><td>{r.source_entity}</td><td>{r.total}</td></tr>)}</tbody></table></div></section>
     </>}
