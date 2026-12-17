@@ -53,7 +53,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
       <div className="content">
-        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Panel principal" ? <>
+        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
         <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
         <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
@@ -64,6 +64,60 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
       </div>
     </main>
   </div>
+}
+
+
+
+type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
+type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
+
+function BioflocIntegrationPage({token}:{token:string}) {
+  const [data,setData]=useState<BioflocStatus|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [syncing,setSyncing]=useState(false)
+  const [error,setError]=useState('')
+  const [message,setMessage]=useState('')
+  async function load(){
+    setLoading(true);setError('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/status',{headers:{Authorization:'Bearer '+token}})
+      const result=await response.json()
+      if(!response.ok)throw new Error(result.detail||'No se pudo consultar la integración.')
+      setData(result as BioflocStatus)
+    }catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
+    finally{setLoading(false)}
+  }
+  async function synchronize(){
+    setSyncing(true);setError('');setMessage('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/sync',{method:'POST',headers:{Authorization:'Bearer '+token}})
+      const result=await response.json()
+      if(!response.ok)throw new Error(result.detail||'La sincronización no se completó.')
+      setMessage(result.message||'Sincronización completada.')
+      await load()
+    }catch(err){setError(err instanceof Error?err.message:'Error de sincronización.')}
+    finally{setSyncing(false)}
+  }
+  useEffect(()=>{void load()},[token])
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">INTEGRACIÓN OPERATIVA</div><h1>Ciclos productivos</h1><p>Consulta lotes, cosechas y costos operativos sincronizados desde Biofloc ERP.</p></div><button className="login-submit" onClick={()=>void synchronize()} disabled={syncing||loading||!data?.connected_configured}>{syncing?'Sincronizando…':'Sincronizar Biofloc'}</button></div>
+    {error&&<div className="login-error account-alert">{error}</div>}
+    {message&&<div className="notice"><ShieldCheck size={17}/><span>{message}</span></div>}
+    {loading?<div className="panel table-empty">Consultando estado de la integración…</div>:<>
+      <div className="notice"><Activity size={17}/><span><b>{data?.connected_configured?'Conexión configurada':'Falta configuración'}</b> · Los datos se importan en modo espejo. Esta sincronización no crea comprobantes contables ni modifica Biofloc.</span></div>
+      <section className="metric-grid">
+        <Metric title="Ciclos sincronizados" value={String(data?.cycles_mirrored??0)} icon={<Fish/>} note="Lotes operativos de Biofloc" tone="green"/>
+        <Metric title="Resúmenes de costos" value={String(data?.cost_snapshots??0)} icon={<Package/>} note="Costos reportados por lote" tone="blue"/>
+        <Metric title="Recursos espejados" value={String(data?.source_records?.length??0)} icon={<Activity/>} note="Tipos de datos sincronizados" tone="purple"/>
+        <Metric title="Última ejecución" value={data?.last_sync?.status||'Sin ejecutar'} icon={<ChartNoAxesCombined/>} note={data?.last_sync?.finished_at?new Date(data.last_sync.finished_at).toLocaleString('es-CO'):'No hay sincronizaciones'} tone="orange"/>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Lotes y costos por ciclo</h2><p>El costo por kg se muestra únicamente cuando Biofloc lo reporta.</p></div><button className="text-button" onClick={()=>void load()}>Actualizar ↻</button></div>
+        {!data?.cycles?.length?<div className="table-empty"><div className="empty-icon small"><Fish size={19}/></div><span>No hay ciclos espejados todavía. Ejecuta la sincronización para importar los lotes.</span></div>:
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Lote</th><th>Estanque</th><th>Estado</th><th>Siembra</th><th>Costo directo</th><th>Cosechado</th><th>Costo / kg</th></tr></thead><tbody>{data.cycles.map(c=><tr key={c.source_cycle_id}><td>{c.cycle_code}</td><td>{c.source_tank_id||'—'}</td><td>{c.status}</td><td>{c.stocking_date||'—'}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?(Number(c.harvested_kg).toLocaleString('es-CO')+' kg'):'—'}</td><td>{c.cost_per_kg?money.format(Number(c.cost_per_kg)):'Pendiente'}</td></tr>)}</tbody></table></div>}
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Recursos importados</h2><p>Conteo de registros almacenados por tipo de recurso.</p></div></div><div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Recurso</th><th>Registros</th></tr></thead><tbody>{(data?.source_records||[]).map(r=><tr key={r.source_entity}><td>{r.source_entity}</td><td>{r.total}</td></tr>)}</tbody></table></div></section>
+    </>}
+  </>
 }
 
 
