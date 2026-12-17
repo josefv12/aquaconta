@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.api.voucher_documents import MAX_SIZE, UploadFinalize, UploadIntent
+from app.api.voucher_documents import MAX_SIZE, UploadFinalize, UploadIntent, _matches_file_signature
 
 
 def test_upload_intent_accepts_supported_size_metadata():
@@ -30,3 +30,29 @@ def test_upload_finalize_rejects_zero_byte_file():
             content_type="application/pdf",
             size_bytes=0,
         )
+
+
+@pytest.mark.parametrize(
+    ("content_type", "header"),
+    [
+        ("application/pdf", b"%PDF-1.7"),
+        ("image/jpeg", b"\\xff\\xd8\\xff\\xe0"),
+        ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
+        ("image/webp", b"RIFF1234WEBP"),
+    ],
+)
+def test_file_signature_matches_declared_type(content_type, header):
+    assert _matches_file_signature(content_type, header)
+
+
+@pytest.mark.parametrize(
+    ("content_type", "header"),
+    [
+        ("application/pdf", b"MZ executable"),
+        ("image/jpeg", b"not-a-jpeg"),
+        ("image/png", b"GIF89a"),
+        ("image/webp", b"RIFF1234WAVE"),
+    ],
+)
+def test_file_signature_rejects_mismatched_content(content_type, header):
+    assert not _matches_file_signature(content_type, header)
