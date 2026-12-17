@@ -68,7 +68,10 @@ export default function VouchersPage({token}:{token:string}) {
     setUploadingId(voucherId);setError('');setNotice('')
     try {
       const intent=await request('/vouchers/'+voucherId+'/documents/upload-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_name:file.name,content_type:file.type,size_bytes:file.size})})
-      const uploaded=await fetch(intent.url,{method:'PUT',headers:{'Content-Type':file.type},body:file})
+      const formData=new FormData()
+      Object.entries(intent.fields as Record<string,string>).forEach(([key,value])=>formData.append(key,value))
+      formData.append('file',file)
+      const uploaded=await fetch(intent.url,{method:'POST',body:formData})
       if(!uploaded.ok)throw new Error('El almacenamiento rechazó el archivo. Verifica el tipo y el tamaño (máximo 10 MB).')
       await request('/vouchers/'+voucherId+'/documents/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({object_key:intent.object_key,file_name:file.name,content_type:file.type,size_bytes:file.size})})
       setNotice('Soporte adjuntado al comprobante #'+vouchers.find(v=>v.id===voucherId)?.voucher_number+'.')
