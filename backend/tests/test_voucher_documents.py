@@ -36,8 +36,8 @@ def test_upload_finalize_rejects_zero_byte_file():
     ("content_type", "header"),
     [
         ("application/pdf", b"%PDF-1.7"),
-        ("image/jpeg", b"\\xff\\xd8\\xff\\xe0"),
-        ("image/png", b"\\x89PNG\\r\\n\\x1a\\n"),
+        ("image/jpeg", bytes([0xFF, 0xD8, 0xFF, 0xE0])),
+        ("image/png", bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])),
         ("image/webp", b"RIFF1234WEBP"),
     ],
 )
