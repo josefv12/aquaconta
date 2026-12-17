@@ -63,9 +63,11 @@ class Voucher(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="DRAFT")
     source_system: Mapped[str | None] = mapped_column(String(40))
     source_event_id: Mapped[str | None] = mapped_column(String(120))
+    third_party_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    external_reference: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    __table_args__ = (UniqueConstraint("business_id", "voucher_number"), UniqueConstraint("business_id", "id"), CheckConstraint("voucher_type IN ('GENERAL','RECEIPT','PAYMENT','TRANSFER','ADJUSTMENT','REVERSAL','CLOSING')"), CheckConstraint("status IN ('DRAFT','POSTED','REVERSED','VOID')"))
+    __table_args__ = (UniqueConstraint("business_id", "voucher_number"), UniqueConstraint("business_id", "id"), CheckConstraint("voucher_type IN ('GENERAL','RECEIPT','PAYMENT','TRANSFER','ADJUSTMENT','REVERSAL','CLOSING')"), CheckConstraint("status IN ('DRAFT','POSTED','REVERSED','VOID')"), ForeignKeyConstraint(["business_id", "third_party_id"], ["third_parties.business_id", "third_parties.id"]))
 
 class JournalEntry(Base):
     __tablename__ = "journal_entries"
