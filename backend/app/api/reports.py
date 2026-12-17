@@ -60,8 +60,6 @@ def posted_lines_query(business_id: UUID):
         )
         .where(
             ChartOfAccount.business_id == business_id,
-            ChartOfAccount.is_active.is_(True),
-            ChartOfAccount.is_postable.is_(True),
             Voucher.status == "POSTED",
         )
     )
@@ -118,8 +116,9 @@ def trial_balance(
         )
         .where(
             ChartOfAccount.business_id == ctx.business_id,
-            ChartOfAccount.is_active.is_(True),
-            ChartOfAccount.is_postable.is_(True),
+            # Incluir cuentas inactivas si tienen movimientos históricos contabilizados.
+            # Las cuentas agrupadoras sin movimientos se excluyen del balance de prueba.
+            (ChartOfAccount.is_postable.is_(True) | JournalEntryLine.id.is_not(None)),
         )
         .group_by(
             ChartOfAccount.id,
