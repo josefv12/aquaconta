@@ -507,15 +507,25 @@ def cash_flow(
         if not counterpart_rows:
             continue
 
-        # La clasificación usa la naturaleza de la cuenta contraparte.
-        # 15xx representa propiedad, planta y equipo; pasivos financieros
-        # y patrimonio corresponden a financiación.
+        # Clasificación según la naturaleza económica de la contrapartida.
+        # Proveedores y servicios por pagar son capital de trabajo operativo,
+        # no financiación. La deuda financiera y el patrimonio sí son financiación.
+        # La adquisición/venta de propiedad, planta y equipo se clasifica como inversión.
         weights: dict[str, Decimal] = {}
         for row in counterpart_rows:
-            if row.code.startswith("15"):
+            code = row.code
+            if code.startswith("15"):
                 category = "investing"
-            elif row.account_type in {"LIABILITY", "EQUITY"}:
+            elif code == "2201" or row.account_type == "EQUITY":
                 category = "financing"
+            elif code in {"2101", "2102"}:
+                category = "operating"
+            elif row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
+                category = "operating"
+            elif row.account_type in {"ASSET", "LIABILITY"}:
+                # Cartera, inventarios, proveedores y otros saldos de operación
+                # se tratan como capital de trabajo salvo clasificación explícita arriba.
+                category = "operating"
             else:
                 category = "operating"
             weight = abs(Decimal(row.debit) - Decimal(row.credit))
