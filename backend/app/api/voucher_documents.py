@@ -1,11 +1,11 @@
 import os
 import re
 import uuid
-from datetime import datetime, timezone
 from pathlib import PurePath
 from urllib.parse import quote
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -48,7 +48,7 @@ def _storage():
         region_name=os.environ["AWS_REGION"],
         aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
         aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-        config=__import__("botocore.config", fromlist=["Config"]).Config(s3={"addressing_style": "path"}),
+        config=Config(s3={"addressing_style": "path"}),
     )
 
 
@@ -91,15 +91,19 @@ def create_upload_url(voucher_id: uuid.UUID, payload: UploadIntent, ctx: AuthCon
     safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", safe_name)[:180] or "documento"
     object_key = f"{ctx.business_id}/{voucher_id}/{uuid.uuid4()}-{safe_name}"
     try:
-        url = _storage().generate_presigned_url(
-            "put_object",
-            Params={"Bucket": BUCKET, "Key": object_key, "ContentType": payload.content_type.lower()},
+        upload = _storage().generate_presigned_post(
+            Bucket=BUCKET,
+            Key=object_key,
+            Fields={"Content-Type": payload.content_type.lower()},
+            Conditions=[
+                {"Content-Type": payload.content_type.lower()},
+                ["content-length-range", 1, MAX_SIZE],
+            ],
             ExpiresIn=600,
-            HttpMethod="PUT",
         )
     except (BotoCoreError, ClientError) as exc:
         raise HTTPException(status_code=502, detail="No fue posible preparar la carga del documento.") from exc
-    return {"method": "PUT", "url": url, "headers": {"Content-Type": payload.content_type.lower()}, "object_key": object_key, "expires_in": 600}
+    return {"method": "POST", "url": upload["url"], "fields": upload["fields"], "object_key": object_key, "expires_in": 600}
 
 
 @router.post("/confirm", status_code=status.HTTP_201_CREATED, summary="Confirmar y registrar un soporte cargado")
