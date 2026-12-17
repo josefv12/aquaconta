@@ -8,6 +8,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -242,3 +243,40 @@ def create_download_url(voucher_id: uuid.UUID, document_id: uuid.UUID, ctx: Auth
     except (BotoCoreError, ClientError) as exc:
         raise HTTPException(status_code=502, detail="No fue posible preparar la descarga.") from exc
     return {"url": url, "expires_in": 300}
+
+
+@router.get("/{document_id}/download", summary="Descargar soporte de forma autenticada")
+def download_document(
+    voucher_id: uuid.UUID,
+    document_id: uuid.UUID,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    """Transfiere el archivo por la API; el bucket permanece privado y no se expone una URL S3."""
+    _voucher(voucher_id, ctx, db)
+    doc = db.scalar(select(VoucherDocument).where(
+        VoucherDocument.id == document_id,
+        VoucherDocument.business_id == ctx.business_id,
+        VoucherDocument.voucher_id == voucher_id,
+    ))
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Soporte no encontrado.")
+    try:
+        stored = _storage().get_object(Bucket=BUCKET, Key=doc.object_key)
+        body = stored["Body"]
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        if code in {"404", "NoSuchKey", "NotFound"}:
+            raise HTTPException(status_code=404, detail="El archivo no existe en el almacenamiento.") from exc
+        raise HTTPException(status_code=502, detail="Neon Storage no permitió leer el documento.") from exc
+    except (BotoCoreError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="No fue posible recuperar el documento.") from exc
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", doc.file_name)[:180] or "documento"
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"{safe_name}\"; filename*=UTF-8''{quote(doc.file_name)}",
+        "Content-Length": str(doc.size_bytes),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return StreamingResponse(body.iter_chunks(chunk_size=64 * 1024), media_type=doc.content_type, headers=headers)
