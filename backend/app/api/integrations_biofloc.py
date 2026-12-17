@@ -110,6 +110,46 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
     return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "cost_snapshots": int(snapshots), "cycles": [dict(r) for r in cycle_rows], "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
 
 
+@router.get("/inventory", summary="Kardex valorizado del inventario espejo de Biofloc")
+def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        WITH catalog AS (
+            SELECT source_id AS product_id, payload->>'codigo' AS code, payload->>'nombre' AS name,
+                   COALESCE(payload->>'unidad_comercial', payload->>'unidad', unit) AS unit,
+                   NULLIF(payload->>'stock_minimo','')::numeric AS minimum_stock
+            FROM biofloc_source_records
+            WHERE business_id=:business_id AND source_entity='productos'
+        ), ledger AS (
+            SELECT payload->>'producto_id' AS product_id, unit,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN quantity ELSE 0 END) AS purchased_quantity,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN amount ELSE 0 END) AS purchased_value,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN quantity ELSE 0 END) AS consumed_quantity,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN amount ELSE 0 END) AS consumed_value,
+                   COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id'='1') AS receipt_count,
+                   COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id'='2') AS issue_count
+            FROM biofloc_source_records
+            WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+            GROUP BY payload->>'producto_id', unit
+        )
+        SELECT COALESCE(c.product_id,l.product_id) AS product_id,c.code,c.name,COALESCE(c.unit,l.unit) AS unit,
+               COALESCE(l.purchased_quantity,0) AS purchased_quantity,COALESCE(l.purchased_value,0) AS purchased_value,
+               COALESCE(l.consumed_quantity,0) AS consumed_quantity,COALESCE(l.consumed_value,0) AS consumed_value,
+               COALESCE(l.purchased_quantity,0)-COALESCE(l.consumed_quantity,0) AS on_hand_quantity,
+               COALESCE(l.purchased_value,0)-COALESCE(l.consumed_value,0) AS on_hand_value,
+               COALESCE(l.receipt_count,0) AS receipt_count,COALESCE(l.issue_count,0) AS issue_count,c.minimum_stock
+        FROM catalog c FULL OUTER JOIN ledger l ON l.product_id=c.product_id
+        ORDER BY c.name NULLS LAST,COALESCE(c.product_id,l.product_id)
+    """), {"business_id":str(ctx.business_id)}).mappings().all()
+    totals = db.execute(text("""
+        SELECT COALESCE(SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN amount ELSE 0 END),0) AS purchases,
+               COALESCE(SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN amount ELSE 0 END),0) AS consumption
+        FROM biofloc_source_records WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+    """), {"business_id":str(ctx.business_id)}).mappings().one()
+    return {"valuation_basis":"Costos registrados por Biofloc; provisional", "method":"SOURCE_MOVEMENT_COST",
+            "items":[dict(row) for row in rows],
+            "totals":{"purchased_value":totals["purchases"],"consumed_value":totals["consumption"],
+                      "on_hand_value":totals["purchases"]-totals["consumption"]}}
+
 @router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
 def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     run_id = db.execute(text("""
