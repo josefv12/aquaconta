@@ -69,10 +69,12 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
-type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }\ntype BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
+type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
+type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
 
 function BioflocIntegrationPage({token}:{token:string}) {
-  const [data,setData]=useState<BioflocStatus|null>(null)\n  const [inventory,setInventory]=useState<BioflocInventory|null>(null)
+  const [data,setData]=useState<BioflocStatus|null>(null)
+  const [inventory,setInventory]=useState<BioflocInventory|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -83,7 +85,11 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const response=await fetch(API_URL+'/integrations/biofloc/status',{headers:{Authorization:'Bearer '+token}})
       const result=await response.json()
       if(!response.ok)throw new Error(result.detail||'No se pudo consultar la integración.')
-      setData(result as BioflocStatus)\n      const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})\n      const iv=await ir.json()\n      if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')\n      setInventory(iv as BioflocInventory)
+      setData(result as BioflocStatus)
+      const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})
+      const iv=await ir.json()
+      if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
+      setInventory(iv as BioflocInventory)
     }catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
     finally{setLoading(false)}
   }
@@ -115,7 +121,16 @@ function BioflocIntegrationPage({token}:{token:string}) {
         {!data?.cycles?.length?<div className="table-empty"><div className="empty-icon small"><Fish size={19}/></div><span>No hay ciclos espejados todavía. Ejecuta la sincronización para importar los lotes.</span></div>:
         <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Lote</th><th>Estanque</th><th>Estado</th><th>Siembra</th><th>Costo directo</th><th>Cosechado</th><th>Costo / kg</th></tr></thead><tbody>{data.cycles.map(c=><tr key={c.source_cycle_id}><td>{c.cycle_code}</td><td>{c.source_tank_id||'—'}</td><td>{c.status}</td><td>{c.stocking_date||'—'}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?(Number(c.harvested_kg).toLocaleString('es-CO')+' kg'):'—'}</td><td>{c.cost_per_kg?money.format(Number(c.cost_per_kg)):'Pendiente'}</td></tr>)}</tbody></table></div>}
       </section>
-      <section className="panel"><div className="panel-heading"><div><h2>Inventario valorizado</h2><p>Existencias calculadas desde movimientos de Biofloc; valoración provisional.</p></div></div>\n        <div className="metric-grid">\n          <Metric title="Valor comprado" value={money.format(Number(inventory?.totals.purchased_value||0))} icon={<Package/>} note="Entradas" tone="blue"/>\n          <Metric title="Costo consumido" value={money.format(Number(inventory?.totals.consumed_value||0))} icon={<Activity/>} note="Salidas" tone="orange"/>\n          <Metric title="Valor en existencia" value={money.format(Number(inventory?.totals.on_hand_value||0))} icon={<Package/>} note="Saldo provisional" tone="green"/>\n        </div>\n        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Unidad</th><th>Comprado</th><th>Consumido</th><th>Existencia</th><th>Valor existencia</th></tr></thead><tbody>{(inventory?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{item.unit||"—"}</td><td>{Number(item.purchased_quantity).toLocaleString("es-CO")}</td><td>{Number(item.consumed_quantity).toLocaleString("es-CO")}</td><td>{Number(item.on_hand_quantity).toLocaleString("es-CO")}</td><td>{money.format(Number(item.on_hand_value))}</td></tr>)}</tbody></table></div>\n        <p className="muted-tag">Valoración provisional basada en los costos registrados por Biofloc. No es todavía un saldo contable definitivo.</p>\n      </section>\n      <section className="panel"><div className="panel-heading"><div><h2>Recursos importados</h2><p>Conteo de registros almacenados por tipo de recurso.</p></div></div><div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Recurso</th><th>Registros</th></tr></thead><tbody>{(data?.source_records||[]).map(r=><tr key={r.source_entity}><td>{r.source_entity}</td><td>{r.total}</td></tr>)}</tbody></table></div></section>
+      <section className="panel"><div className="panel-heading"><div><h2>Inventario valorizado</h2><p>Existencias calculadas desde movimientos de Biofloc; valoración provisional.</p></div></div>
+        <div className="metric-grid">
+          <Metric title="Valor comprado" value={money.format(Number(inventory?.totals.purchased_value||0))} icon={<Package/>} note="Entradas" tone="blue"/>
+          <Metric title="Costo consumido" value={money.format(Number(inventory?.totals.consumed_value||0))} icon={<Activity/>} note="Salidas" tone="orange"/>
+          <Metric title="Valor en existencia" value={money.format(Number(inventory?.totals.on_hand_value||0))} icon={<Package/>} note="Saldo provisional" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Unidad</th><th>Comprado</th><th>Consumido</th><th>Existencia</th><th>Valor existencia</th></tr></thead><tbody>{(inventory?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{item.unit||"—"}</td><td>{Number(item.purchased_quantity).toLocaleString("es-CO")}</td><td>{Number(item.consumed_quantity).toLocaleString("es-CO")}</td><td>{Number(item.on_hand_quantity).toLocaleString("es-CO")}</td><td>{money.format(Number(item.on_hand_value))}</td></tr>)}</tbody></table></div>
+        <p className="muted-tag">Valoración provisional basada en los costos registrados por Biofloc. No es todavía un saldo contable definitivo.</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Recursos importados</h2><p>Conteo de registros almacenados por tipo de recurso.</p></div></div><div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Recurso</th><th>Registros</th></tr></thead><tbody>{(data?.source_records||[]).map(r=><tr key={r.source_entity}><td>{r.source_entity}</td><td>{r.total}</td></tr>)}</tbody></table></div></section>
     </>}
   </>
 }
