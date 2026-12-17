@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Plus, Trash2, RefreshCw, FileText } from 'lucide-react'
+import { Plus, Trash2, RefreshCw, FileText, Paperclip, Download } from 'lucide-react'
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 type Account = { id: string; code: string; name: string; is_postable: boolean; is_active: boolean }
 type Period = { id: string; year: number; month: number; status: string }
 type Line = { account_id: string; debit: string; credit: string; memo: string }
 type Voucher = { id: string; voucher_number: number; voucher_type: string; description: string; status: string; entry_date: string; debit_total: string; credit_total: string; lines: Line[] }
+type VoucherDocument = { id: string; voucher_id: string; file_name: string; content_type: string; size_bytes: number; uploaded_at: string | null }
 const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
 const currency = new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:2})
 const blankLine = (): Line => ({account_id:'',debit:'',credit:'',memo:''})
@@ -23,6 +24,8 @@ export default function VouchersPage({token}:{token:string}) {
   const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
+  const [documents,setDocuments]=useState<Record<string,VoucherDocument[]>>({})
+  const [uploadingId,setUploadingId]=useState('')
   const openPeriods=periods.filter(p=>p.status==='OPEN'||p.status==='REOPENED')
   const debitTotal=lines.reduce((sum,line)=>sum+(Number(line.debit)||0),0)
   const creditTotal=lines.reduce((sum,line)=>sum+(Number(line.credit)||0),0)
@@ -56,6 +59,27 @@ export default function VouchersPage({token}:{token:string}) {
     } catch(err) {setError(err instanceof Error?err.message:'Error al crear comprobante.')}
     finally {setSaving(false)}
   }
+  async function loadDocuments(voucherId:string) {
+    try { const data=await request('/vouchers/'+voucherId+'/documents'); setDocuments(current=>({...current,[voucherId]:data as VoucherDocument[]})) }
+    catch(err) { setError(err instanceof Error?err.message:'No fue posible consultar los soportes.') }
+  }
+  async function uploadDocument(voucherId:string,file?:File) {
+    if(!file)return
+    setUploadingId(voucherId);setError('');setNotice('')
+    try {
+      const intent=await request('/vouchers/'+voucherId+'/documents/upload-url',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_name:file.name,content_type:file.type,size_bytes:file.size})})
+      const uploaded=await fetch(intent.url,{method:'PUT',headers:{'Content-Type':file.type},body:file})
+      if(!uploaded.ok)throw new Error('El almacenamiento rechazó el archivo. Verifica el tipo y el tamaño (máximo 10 MB).')
+      await request('/vouchers/'+voucherId+'/documents/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({object_key:intent.object_key,file_name:file.name,content_type:file.type,size_bytes:file.size})})
+      setNotice('Soporte adjuntado al comprobante #'+vouchers.find(v=>v.id===voucherId)?.voucher_number+'.')
+      await loadDocuments(voucherId)
+    } catch(err) { setError(err instanceof Error?err.message:'No fue posible adjuntar el soporte.') }
+    finally { setUploadingId('') }
+  }
+  async function downloadDocument(voucherId:string,documentId:string) {
+    try { const result=await request('/vouchers/'+voucherId+'/documents/'+documentId+'/download-url'); window.open(result.url,'_blank','noopener,noreferrer') }
+    catch(err) { setError(err instanceof Error?err.message:'No fue posible descargar el soporte.') }
+  }
   async function postVoucher(id:string) {
     setError('');setNotice('')
     try {await request('/vouchers/'+id+'/post',{method:'POST'});setNotice('Comprobante contabilizado correctamente.');await load()}
@@ -77,7 +101,7 @@ export default function VouchersPage({token}:{token:string}) {
       </form>
     </section>
     <section className="panel voucher-list-panel"><div className="panel-heading"><div><h2>Historial de comprobantes</h2><p>Los comprobantes contabilizados quedan protegidos contra edición.</p></div><button className="text-button" onClick={()=>void load()}><RefreshCw size={13}/> Actualizar</button></div>
-      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td>{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}</td></tr>)}</tbody></table></div>}
+      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td><div className="voucher-actions">{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}<label className="text-button voucher-attach"><Paperclip size={13}/> {uploadingId===v.id?'Subiendo…':'Adjuntar'}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={uploadingId===v.id} onChange={e=>{const file=e.target.files?.[0];void uploadDocument(v.id,file);e.currentTarget.value=''}}/></label><button type="button" className="text-button" onClick={()=>void loadDocuments(v.id)}>Soportes</button></div>{documents[v.id]?.map(doc=><div className="voucher-document" key={doc.id}><span>{doc.file_name} · {(doc.size_bytes/1024).toFixed(0)} KB</span><button type="button" className="text-button" title="Descargar soporte" onClick={()=>void downloadDocument(v.id,doc.id)}><Download size={13}/></button></div>)}</td></tr>)}</tbody></table></div>}
     </section>
   </>
 }
