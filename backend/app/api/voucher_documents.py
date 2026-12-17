@@ -59,6 +59,20 @@ def _voucher(voucher_id: uuid.UUID, ctx: AuthContext, db: Session) -> Voucher:
     return voucher
 
 
+def _matches_file_signature(content_type: str, header: bytes) -> bool:
+    """Reject files whose bytes do not match the declared allowed media type."""
+    media_type = content_type.lower()
+    if media_type == "application/pdf":
+        return header.startswith(b"%PDF-")
+    if media_type == "image/jpeg":
+        return header.startswith(b"\\xff\\xd8\\xff")
+    if media_type == "image/png":
+        return header.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+    if media_type == "image/webp":
+        return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    return False
+
+
 def _document_payload(doc: VoucherDocument) -> dict:
     return {
         "id": str(doc.id),
@@ -129,6 +143,13 @@ def confirm_upload(voucher_id: uuid.UUID, payload: UploadFinalize, ctx: AuthCont
         raise HTTPException(status_code=422, detail="El tamaño del archivo no coincide con lo declarado o supera 10 MB.")
     if head.get("ContentType", "").lower() != payload.content_type.lower():
         raise HTTPException(status_code=422, detail="El tipo de contenido del archivo no coincide.")
+    try:
+        sample = _storage().get_object(Bucket=BUCKET, Key=payload.object_key, Range="bytes=0-11")
+        header = sample["Body"].read(12)
+    except (BotoCoreError, ClientError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="No fue posible validar el contenido del archivo.") from exc
+    if not _matches_file_signature(payload.content_type, header):
+        raise HTTPException(status_code=422, detail="El contenido real del archivo no corresponde al formato declarado.")
     doc = VoucherDocument(
         business_id=ctx.business_id,
         voucher_id=voucher_id,
