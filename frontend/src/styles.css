@@ -62,3 +62,10 @@
 .third-party-list-panel .cash-note{margin-top:14px}
 @media(max-width:950px){.third-party-layout{grid-template-columns:1fr}.third-party-form-panel{position:static}}
 @media(max-width:600px){.third-party-filters{flex-direction:column}.third-party-filters>select{height:38px}.third-party-fields{grid-template-columns:1fr}}
+
+.voucher-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.voucher-attach{position:relative;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.voucher-attach input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.voucher-attach:has(input:disabled){opacity:.55;cursor:wait}
+.voucher-document{display:flex;align-items:center;gap:5px;margin-top:6px;color:#728177;font-size:9px;white-space:normal;max-width:260px}
+.voucher-document span{overflow-wrap:anywhere}
