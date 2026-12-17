@@ -69,13 +69,18 @@ def _number(value):
         return None
 
 
-def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str]):
+def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str]):
     source_id = row.get("id")
     if source_id is None:
         return None
     cycle_id = row.get("lote_id")
-    if cycle_id is None and entity == "movimientos_inventario" and row.get("referencia_tipo") == "SIEMBRA":
-        cycle_id = row.get("referencia_id")
+    if cycle_id is None and entity == "movimientos_inventario":
+        ref_type = row.get("referencia_tipo")
+        ref_id = row.get("referencia_id")
+        if ref_type == "SIEMBRA":
+            cycle_id = ref_id
+        elif ref_type and ref_id is not None:
+            cycle_id = reference_cycle_by_key.get(f"{ref_type}:{ref_id}")
     source_cycle_id = str(cycle_id) if cycle_id is not None else None
     if source_cycle_id and source_cycle_id not in cycle_by_id:
         source_cycle_id = None
@@ -146,21 +151,36 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             read_count += 1
         db.flush()
 
+        conditioning_rows = []
+        for lot in lots:
+            conditioning_rows.extend(_request_json(
+                f"/api/v1/acondicionamientos-biofloc-estanque/lote/{lot['id']}", token=token
+            ) or [])
         entities = {
             "lotes": lots,
             "compras": _request_json("/api/v1/compras/", token=token),
+            "aplicaciones_biofloc": _request_json("/api/v1/aplicaciones-biofloc/", token=token),
+            "alimentaciones": _request_json("/api/v1/alimentaciones/", token=token),
+            "acondicionamientos_biofloc": conditioning_rows,
             "movimientos_inventario": _request_json("/api/v1/movimientos-inventario/", token=token),
             "gastos": _request_json("/api/v1/gastos/", token=token),
             "cosechas": _request_json("/api/v1/cosechas/", token=token),
             "ventas": _request_json("/api/v1/ventas/", token=token),
         }
+        reference_cycle_by_key = {}
+        for entity_name, ref_type in (("aplicaciones_biofloc", "APLICACION_BIOFLOC"),
+                                      ("alimentaciones", "ALIMENTACION"),
+                                      ("acondicionamientos_biofloc", "ACONDICIONAMIENTO_BIOFLOC")):
+            for source_row in entities[entity_name]:
+                if source_row.get("id") is not None and source_row.get("lote_id") is not None:
+                    reference_cycle_by_key[f"{ref_type}:{source_row['id']}"] = str(source_row["lote_id"])
         for entity, rows in entities.items():
             if not isinstance(rows, list):
                 raise HTTPException(status_code=502, detail=f"El recurso {entity} no devolvió una lista.")
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                vals = _record_values(entity, row, cycle_by_id)
+                vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key)
                 if vals is None:
                     continue
                 source_id, source_cycle_id, tank_id, event_date, quantity, amount = vals
