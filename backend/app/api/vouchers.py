@@ -8,13 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.models.accounting import AccountingPeriod, ChartOfAccount, JournalEntry, JournalEntryLine, ProductionCycleMirror, Voucher
+from app.models.third_party import ThirdParty
 from app.schemas.voucher import VoucherCreate
 
 router = APIRouter(prefix="/vouchers", tags=["Contabilidad"])
 WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
 
 def voucher_payload(voucher: Voucher, entry: JournalEntry, lines: list[JournalEntryLine]) -> dict:
-    return {"id": str(voucher.id), "voucher_number": voucher.voucher_number, "voucher_type": voucher.voucher_type, "description": voucher.description, "status": voucher.status, "entry_date": entry.entry_date.isoformat(), "accounting_period_id": str(entry.accounting_period_id), "debit_total": str(sum((line.debit for line in lines), Decimal("0.00"))), "credit_total": str(sum((line.credit for line in lines), Decimal("0.00"))), "posted_at": voucher.posted_at.isoformat() if voucher.posted_at else None, "lines": [{"id": str(line.id), "line_number": line.line_number, "account_id": str(line.account_id), "production_cycle_id": str(line.production_cycle_id) if line.production_cycle_id else None, "memo": line.memo, "debit": str(line.debit), "credit": str(line.credit)} for line in lines]}
+    return {"id": str(voucher.id), "voucher_number": voucher.voucher_number, "voucher_type": voucher.voucher_type, "description": voucher.description, "third_party_id": str(voucher.third_party_id) if voucher.third_party_id else None, "external_reference": voucher.external_reference, "status": voucher.status, "entry_date": entry.entry_date.isoformat(), "accounting_period_id": str(entry.accounting_period_id), "debit_total": str(sum((line.debit for line in lines), Decimal("0.00"))), "credit_total": str(sum((line.credit for line in lines), Decimal("0.00"))), "posted_at": voucher.posted_at.isoformat() if voucher.posted_at else None, "lines": [{"id": str(line.id), "line_number": line.line_number, "account_id": str(line.account_id), "production_cycle_id": str(line.production_cycle_id) if line.production_cycle_id else None, "memo": line.memo, "debit": str(line.debit), "credit": str(line.credit)} for line in lines]}
 
 @router.get("", summary="Listar comprobantes")
 def list_vouchers(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> list[dict]:
@@ -36,6 +37,14 @@ def create_voucher(payload: VoucherCreate, ctx: AuthContext = Depends(get_auth_c
         raise HTTPException(status_code=409, detail="El periodo contable está cerrado o en revisión.")
     if (payload.entry_date.year, payload.entry_date.month) != (period.period_year, period.period_month):
         raise HTTPException(status_code=422, detail="La fecha del comprobante no corresponde al periodo seleccionado.")
+    if payload.third_party_id:
+        party = db.scalar(select(ThirdParty).where(
+            ThirdParty.id == payload.third_party_id,
+            ThirdParty.business_id == ctx.business_id,
+            ThirdParty.is_active.is_(True),
+        ))
+        if party is None:
+            raise HTTPException(status_code=422, detail="El tercero no existe, está inactivo o no pertenece a esta empresa.")
     account_ids = {line.account_id for line in payload.lines}
     accounts = list(db.scalars(select(ChartOfAccount).where(ChartOfAccount.business_id == ctx.business_id, ChartOfAccount.id.in_(account_ids))).all())
     account_map = {account.id: account for account in accounts}
@@ -52,7 +61,7 @@ def create_voucher(payload: VoucherCreate, ctx: AuthContext = Depends(get_auth_c
     try:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext('aquaconta_voucher_number'), hashtext(:business_id))"), {"business_id": str(ctx.business_id)})
         last_number = db.scalar(select(func.max(Voucher.voucher_number)).where(Voucher.business_id == ctx.business_id)) or 0
-        voucher = Voucher(business_id=ctx.business_id, voucher_number=last_number + 1, voucher_type=payload.voucher_type, description=payload.description.strip(), status="DRAFT")
+        voucher = Voucher(business_id=ctx.business_id, voucher_number=last_number + 1, voucher_type=payload.voucher_type, description=payload.description.strip(), third_party_id=payload.third_party_id, external_reference=payload.external_reference.strip() if payload.external_reference else None, status="DRAFT")
         db.add(voucher); db.flush()
         entry = JournalEntry(business_id=ctx.business_id, voucher_id=voucher.id, accounting_period_id=period.id, entry_date=payload.entry_date, description=payload.description.strip())
         db.add(entry); db.flush()
