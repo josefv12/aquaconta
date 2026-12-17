@@ -591,6 +591,8 @@ def financial_indicators(
                 "code": row.code,
                 "name": row.name,
                 "account_type": row.account_type,
+                "liquidity_classification": row.liquidity_classification,
+                "is_inventory": row.is_inventory,
                 "balance": Decimal("0.00"),
             }
         balances[key]["balance"] += balance
