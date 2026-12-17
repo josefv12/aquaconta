@@ -18,3 +18,31 @@
 .account-inline-editor .login-submit{height:34px;padding:0 12px;margin:0}
 .accounts-table td .text-button{padding:3px 5px;font-size:10px}
 @media(max-width:650px){.account-inline-editor{align-items:stretch;flex-direction:column}.account-inline-editor label{justify-content:space-between}.account-inline-editor .login-submit{width:100%}}
+
+
+.cash-refresh{display:flex;align-items:center;gap:7px;border:1px solid #dfe8e1;background:#fff;border-radius:8px;padding:9px 12px;color:#526e5b;font-size:10px;font-weight:600}
+.cash-refresh:disabled{opacity:.55;cursor:wait}
+.cash-account-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin-bottom:14px}
+.cash-total-card,.cash-account-card{background:#fff;border:1px solid #e5ece6;border-radius:11px;padding:18px;min-height:116px;box-shadow:0 2px 8px #1a302008}
+.cash-total-card{background:#173d2c;border-color:#173d2c;color:#fff}
+.cash-card-label{display:flex;align-items:center;gap:8px;font-size:10px;color:#c8e0d0}
+.cash-total-card strong,.cash-account-card strong{display:block;font:800 22px Manrope,sans-serif;letter-spacing:-.5px;margin-top:12px}
+.cash-total-card small,.cash-account-card small{display:block;font-size:9px;color:#91a198;margin-top:5px}
+.cash-total-card small{color:#b1cbbb}
+.cash-account-card>span{font-size:10px;color:#829087}
+.cash-account-card strong{color:#2a4434}
+.cash-summary-strip{display:grid;grid-template-columns:1fr 1fr;gap:13px;margin-bottom:15px}
+.cash-summary-strip>div{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border:1px solid #e8ede9;border-radius:9px;padding:13px 15px}
+.cash-summary-strip span{font-size:9px;color:#839087}
+.cash-summary-strip b{font:700 12px Manrope,sans-serif;color:#40594a;white-space:nowrap}
+.cash-movements-panel{margin-bottom:14px}
+.cash-movements-table td{font-variant-numeric:tabular-nums}
+.cash-positive{color:#43865b!important;font-weight:700}
+.cash-negative{color:#b76b5e!important;font-weight:700}
+.cash-footer{display:flex;gap:18px;flex-wrap:wrap;border-top:1px solid #edf1ed;margin-top:12px;padding-top:12px;color:#829087;font-size:9px}
+.cash-footer span{display:flex;align-items:center;gap:5px}
+.cash-footer svg{color:#679477}
+.cash-note{font-size:10px;line-height:1.6;color:#85938a;margin:12px 2px}
+.cash-create-voucher{padding:0 16px;min-width:190px}
+@media(max-width:900px){.cash-account-grid{grid-template-columns:1fr 1fr}.cash-total-card{grid-column:span 2}}
+@media(max-width:600px){.cash-account-grid{grid-template-columns:1fr}.cash-total-card{grid-column:auto}.cash-summary-strip{grid-template-columns:1fr}.cash-refresh{align-self:flex-start}}
