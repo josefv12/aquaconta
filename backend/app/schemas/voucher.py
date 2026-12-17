@@ -22,6 +22,8 @@ class VoucherCreate(BaseModel):
     accounting_period_id: UUID
     entry_date: date
     description: str = Field(min_length=3, max_length=1000)
+    third_party_id: UUID | None = None
+    external_reference: str | None = Field(default=None, max_length=120)
     lines: list[VoucherLineCreate] = Field(min_length=2, max_length=100)
 
     @model_validator(mode="after")
