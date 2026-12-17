@@ -198,7 +198,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             """), {"business_id":str(ctx.business_id),"source_id":source_id,"code":str(lot.get("codigo") or source_id),
                 "direct":_number(cost.get("costo_directo_lote")) or 0,"fingerlings":_number(cost.get("alevinos")) or 0,
                 "feed":_number(cost.get("alimento")) or 0,"biofloc":_number(cost.get("biofloc_insumos")) or 0,
-                "other":_number(cost.get("otros_costos_directos")) or 0,"tank":_number(cost.get("costos_estanque_no_asignados")) or 0,
+                "other":max(Decimal("0"), (_number(cost.get("otros_costos_directos")) or Decimal("0")) - (_number(cost.get("biofloc_insumos")) or Decimal("0"))),"tank":_number(cost.get("costos_estanque_no_asignados")) or 0,
                 "harvested":_number(cost.get("kg_cosechados")) or 0,"sold":_number(cost.get("kg_vendidos")) or 0,
                 "perkg":_number(cost.get("costo_por_kg")),"sales":_number(cost.get("costo_ventas_estimado")) or 0,
                 "payload":json.dumps(cost,default=str)})
