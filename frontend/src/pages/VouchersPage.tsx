@@ -77,8 +77,27 @@ export default function VouchersPage({token}:{token:string}) {
     finally { setUploadingId('') }
   }
   async function downloadDocument(voucherId:string,documentId:string) {
-    try { const result=await request('/vouchers/'+voucherId+'/documents/'+documentId+'/download-url'); window.open(result.url,'_blank','noopener,noreferrer') }
-    catch(err) { setError(err instanceof Error?err.message:'No fue posible descargar el soporte.') }
+    try {
+      const response=await fetch(API_URL+'/vouchers/'+voucherId+'/documents/'+documentId+'/download',{headers:{Authorization:'Bearer '+token}})
+      if(!response.ok) {
+        let message='No fue posible descargar el soporte.'
+        try { const data=await response.json(); message=data.detail||message } catch {}
+        throw new Error(message)
+      }
+      const blob=await response.blob()
+      const objectUrl=URL.createObjectURL(blob)
+      const disposition=response.headers.get('Content-Disposition')||''
+      const encodedName=disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+      const plainName=disposition.match(/filename="([^"]+)"/i)?.[1]
+      const fileName=encodedName?decodeURIComponent(encodedName):plainName||'comprobante'
+      const link=document.createElement('a')
+      link.href=objectUrl
+      link.download=fileName
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(objectUrl)
+    } catch(err) { setError(err instanceof Error?err.message:'No fue posible descargar el soporte.') }
   }
   async function postVoucher(id:string) {
     setError('');setNotice('')
