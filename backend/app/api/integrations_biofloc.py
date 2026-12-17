@@ -100,7 +100,7 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
         WHERE c.business_id=:business_id
         ORDER BY c.stocking_date DESC NULLS LAST, c.cycle_code
     """), {"business_id": str(ctx.business_id)}).mappings().all()
-    snapshots = db.scalar(select(text("count(*)")).select_from(text("biofloc_cycle_cost_snapshots")).where(text("business_id = :business_id")).params(business_id=str(ctx.business_id))) or 0
+    snapshots = db.execute(text("SELECT count(*) FROM biofloc_cycle_cost_snapshots WHERE business_id=:business_id"), {"business_id": str(ctx.business_id)}).scalar_one()
     return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "cost_snapshots": int(snapshots), "cycles": [dict(r) for r in cycle_rows], "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
 
 
