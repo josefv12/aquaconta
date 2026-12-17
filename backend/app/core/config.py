@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     bootstrap_secret: str | None = None
+    biofloc_base_url: str | None = None
+    biofloc_integration_email: str | None = None
+    biofloc_integration_password: str | None = None
+    biofloc_timeout_seconds: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
