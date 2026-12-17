@@ -88,7 +88,8 @@ def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], referenc
     event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
     quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
     amount = _number(row.get("valor") or row.get("total") or row.get("costo_total") or row.get("subtotal"))
-    return str(source_id), source_cycle_id, str(tank_id) if tank_id is not None else None, event_date, quantity, amount
+    unit = row.get("unidad") or row.get("unidad_medida") or row.get("unit")
+    return str(source_id), source_cycle_id, str(tank_id) if tank_id is not None else None, event_date, quantity, str(unit) if unit else None, amount
 
 
 @router.get("/status", summary="Estado de la integración Biofloc")
@@ -183,18 +184,18 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key)
                 if vals is None:
                     continue
-                source_id, source_cycle_id, tank_id, event_date, quantity, amount = vals
+                source_id, source_cycle_id, tank_id, event_date, quantity, unit, amount = vals
                 db.execute(text("""
                     INSERT INTO biofloc_source_records
-                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,amount,payload,synced_at)
-                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:amount,CAST(:payload AS jsonb),now())
+                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,unit,amount,payload,synced_at)
+                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:unit,:amount,CAST(:payload AS jsonb),now())
                     ON CONFLICT (business_id,source_entity,source_id) DO UPDATE SET
                       source_cycle_id=EXCLUDED.source_cycle_id, source_tank_id=EXCLUDED.source_tank_id,
-                      event_date=EXCLUDED.event_date, quantity=EXCLUDED.quantity, amount=EXCLUDED.amount,
+                      event_date=EXCLUDED.event_date, quantity=EXCLUDED.quantity, unit=EXCLUDED.unit, amount=EXCLUDED.amount,
                       payload=EXCLUDED.payload, synced_at=now()
                 """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,
                     "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
-                    "quantity":quantity,"amount":amount,"payload":json.dumps(row, default=str)})
+                    "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
                 read_count += 1
                 write_count += 1
 
