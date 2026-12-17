@@ -1,0 +1,215 @@
+import json
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.api.deps import AuthContext, get_auth_context
+from app.core.config import settings
+from app.db.session import get_db
+from app.models.accounting import ProductionCycleMirror
+
+router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
+
+
+def _request_json(path: str, token: str | None = None, body: dict | None = None) -> object:
+    base = (settings.biofloc_base_url or "").rstrip("/")
+    if not base:
+        raise HTTPException(status_code=503, detail="BIOFLOC_BASE_URL no está configurada.")
+    headers = {"Accept": "application/json"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{base}{path}", data=data, headers=headers, method="POST" if data else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=settings.biofloc_timeout_seconds) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise HTTPException(status_code=502, detail=f"Biofloc respondió HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail=f"No fue posible consultar Biofloc: {type(exc).__name__}") from exc
+
+
+def _login() -> str:
+    email = settings.biofloc_integration_email
+    password = settings.biofloc_integration_password
+    if not email or not password:
+        raise HTTPException(status_code=503, detail="Faltan credenciales de integración de Biofloc.")
+    payload = _request_json("/api/v1/auth/login", body={"correo": email, "password": password})
+    token = payload.get("access_token") if isinstance(payload, dict) else None
+    if not token:
+        raise HTTPException(status_code=502, detail="Biofloc no devolvió un token de acceso válido.")
+    return token
+
+
+def _as_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _number(value):
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return None
+
+
+def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str]):
+    source_id = row.get("id")
+    if source_id is None:
+        return None
+    cycle_id = row.get("lote_id")
+    if cycle_id is None and entity == "movimientos_inventario" and row.get("referencia_tipo") == "SIEMBRA":
+        cycle_id = row.get("referencia_id")
+    source_cycle_id = str(cycle_id) if cycle_id is not None else None
+    if source_cycle_id and source_cycle_id not in cycle_by_id:
+        source_cycle_id = None
+    tank_id = row.get("estanque_id")
+    event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
+    quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
+    amount = _number(row.get("valor") or row.get("total") or row.get("costo_total") or row.get("subtotal"))
+    return str(source_id), source_cycle_id, str(tank_id) if tank_id is not None else None, event_date, quantity, amount
+
+
+@router.get("/status", summary="Estado de la integración Biofloc")
+def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    cycles = db.scalar(select(text("count(*)")).select_from(ProductionCycleMirror).where(ProductionCycleMirror.business_id == ctx.business_id)) or 0
+    records = db.execute(text("SELECT source_entity, count(*)::int AS total FROM biofloc_source_records WHERE business_id=:business_id GROUP BY source_entity ORDER BY source_entity"), {"business_id": str(ctx.business_id)}).mappings().all()
+    latest = db.execute(text("SELECT status, started_at, finished_at, records_read, records_written, error_summary FROM integration_sync_runs WHERE business_id=:business_id AND source_system='BIOFLOC' ORDER BY started_at DESC LIMIT 1"), {"business_id": str(ctx.business_id)}).mappings().first()
+    return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
+
+
+@router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
+def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    run_id = db.execute(text("""
+        INSERT INTO integration_sync_runs(business_id,source_system,sync_type,status)
+        VALUES (:business_id,'BIOFLOC','FULL_READ_ONLY','RUNNING') RETURNING id
+    """), {"business_id": str(ctx.business_id)}).scalar_one()
+    db.commit()
+    read_count = 0
+    write_count = 0
+    try:
+        token = _login()
+        lots = _request_json("/api/v1/lotes/", token=token)
+        if not isinstance(lots, list):
+            raise HTTPException(status_code=502, detail="El listado de lotes de Biofloc no tiene el formato esperado.")
+
+        cycle_by_id: dict[str, str] = {}
+        for lot in lots:
+            source_id = str(lot["id"])
+            mirror_id = uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}")
+            cycle_by_id[source_id] = str(mirror_id)
+            status_value = lot.get("estado", {})
+            status_name = status_value.get("nombre", "UNKNOWN") if isinstance(status_value, dict) else str(status_value or "UNKNOWN")
+            cycle = db.scalar(select(ProductionCycleMirror).where(
+                ProductionCycleMirror.business_id == ctx.business_id,
+                ProductionCycleMirror.source_cycle_id == source_id,
+            ))
+            if cycle is None:
+                cycle = ProductionCycleMirror(id=mirror_id, business_id=ctx.business_id, source_cycle_id=source_id,
+                    source_tank_id=str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None,
+                    cycle_code=str(lot.get("codigo") or source_id), status=status_name,
+                    stocking_date=_as_date(lot.get("fecha_siembra")), closing_date=_as_date(lot.get("fecha_cierre")))
+                db.add(cycle)
+            else:
+                cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
+                cycle.cycle_code = str(lot.get("codigo") or source_id)
+                cycle.status = status_name
+                cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
+                cycle.closing_date = _as_date(lot.get("fecha_cierre"))
+                cycle.synced_at = datetime.now(timezone.utc)
+            read_count += 1
+        db.flush()
+
+        entities = {
+            "lotes": lots,
+            "compras": _request_json("/api/v1/compras/", token=token),
+            "movimientos_inventario": _request_json("/api/v1/movimientos-inventario/", token=token),
+            "gastos": _request_json("/api/v1/gastos/", token=token),
+            "cosechas": _request_json("/api/v1/cosechas/", token=token),
+            "ventas": _request_json("/api/v1/ventas/", token=token),
+        }
+        for entity, rows in entities.items():
+            if not isinstance(rows, list):
+                raise HTTPException(status_code=502, detail=f"El recurso {entity} no devolvió una lista.")
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                vals = _record_values(entity, row, cycle_by_id)
+                if vals is None:
+                    continue
+                source_id, source_cycle_id, tank_id, event_date, quantity, amount = vals
+                db.execute(text("""
+                    INSERT INTO biofloc_source_records
+                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,amount,payload,synced_at)
+                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:amount,CAST(:payload AS jsonb),now())
+                    ON CONFLICT (business_id,source_entity,source_id) DO UPDATE SET
+                      source_cycle_id=EXCLUDED.source_cycle_id, source_tank_id=EXCLUDED.source_tank_id,
+                      event_date=EXCLUDED.event_date, quantity=EXCLUDED.quantity, amount=EXCLUDED.amount,
+                      payload=EXCLUDED.payload, synced_at=now()
+                """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,
+                    "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
+                    "quantity":quantity,"amount":amount,"payload":json.dumps(row, default=str)})
+                read_count += 1
+                write_count += 1
+
+        for lot in lots:
+            source_id = str(lot["id"])
+            cost = _request_json(f"/api/v1/lotes/{source_id}/costos", token=token)
+            if not isinstance(cost, dict):
+                continue
+            db.execute(text("""
+                INSERT INTO biofloc_cycle_cost_snapshots
+                (business_id,source_cycle_id,cycle_code,direct_cost,fingerling_cost,feed_cost,biofloc_input_cost,
+                 other_direct_cost,tank_cost_unallocated,harvested_kg,sold_kg,cost_per_kg,estimated_cost_of_sales,source_payload,synced_at)
+                VALUES (:business_id,:source_id,:code,:direct,:fingerlings,:feed,:biofloc,:other,:tank,:harvested,:sold,:perkg,:sales,
+                        CAST(:payload AS jsonb),now())
+                ON CONFLICT (business_id,source_cycle_id) DO UPDATE SET
+                 cycle_code=EXCLUDED.cycle_code,direct_cost=EXCLUDED.direct_cost,fingerling_cost=EXCLUDED.fingerling_cost,
+                 feed_cost=EXCLUDED.feed_cost,biofloc_input_cost=EXCLUDED.biofloc_input_cost,other_direct_cost=EXCLUDED.other_direct_cost,
+                 tank_cost_unallocated=EXCLUDED.tank_cost_unallocated,harvested_kg=EXCLUDED.harvested_kg,sold_kg=EXCLUDED.sold_kg,
+                 cost_per_kg=EXCLUDED.cost_per_kg,estimated_cost_of_sales=EXCLUDED.estimated_cost_of_sales,
+                 source_payload=EXCLUDED.source_payload,synced_at=now()
+            """), {"business_id":str(ctx.business_id),"source_id":source_id,"code":str(lot.get("codigo") or source_id),
+                "direct":_number(cost.get("costo_directo_lote")) or 0,"fingerlings":_number(cost.get("alevinos")) or 0,
+                "feed":_number(cost.get("alimento")) or 0,"biofloc":_number(cost.get("biofloc_insumos")) or 0,
+                "other":_number(cost.get("otros_costos_directos")) or 0,"tank":_number(cost.get("costos_estanque_no_asignados")) or 0,
+                "harvested":_number(cost.get("kg_cosechados")) or 0,"sold":_number(cost.get("kg_vendidos")) or 0,
+                "perkg":_number(cost.get("costo_por_kg")),"sales":_number(cost.get("costo_ventas_estimado")) or 0,
+                "payload":json.dumps(cost,default=str)})
+            write_count += 1
+
+        db.execute(text("""
+            UPDATE integration_sync_runs SET status='SUCCEEDED',finished_at=now(),
+              records_read=:read_count,records_written=:write_count
+            WHERE id=:run_id
+        """), {"read_count":read_count,"write_count":write_count,"run_id":str(run_id)})
+        db.commit()
+        return {"status":"SUCCEEDED","cycles_synced":len(lots),"records_read":read_count,
+                "records_written":write_count,"message":"Datos operativos importados en modo espejo; no se generaron asientos contables."}
+    except Exception as exc:
+        db.rollback()
+        db.execute(text("""
+            UPDATE integration_sync_runs SET status='FAILED',finished_at=now(),
+              records_read=:read_count,records_written=:write_count,error_summary=:error
+            WHERE id=:run_id
+        """), {"read_count":read_count,"write_count":write_count,"error":str(exc)[:1000],"run_id":str(run_id)})
+        db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail=f"Falló la sincronización Biofloc: {type(exc).__name__}") from exc
