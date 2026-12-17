@@ -16,6 +16,7 @@ export default function ThirdPartiesPage({token}:{token:string}) {
   const [notice,setNotice]=useState('')
   const [search,setSearch]=useState('')
   const [filter,setFilter]=useState('ALL')
+  const [statusFilter,setStatusFilter]=useState('ALL')
   const [partyType,setPartyType]=useState<PartyType>('CUSTOMER')
   const [name,setName]=useState('')
   const [documentType,setDocumentType]=useState('CC')
@@ -34,7 +35,7 @@ export default function ThirdPartiesPage({token}:{token:string}) {
   }
   async function load() {
     setLoading(true);setError('')
-    try { const data=await request('/third-parties');setParties(data as Party[]) }
+    try { const data=await request('/third-parties?include_inactive=true');setParties(data as Party[]) }
     catch(err) { setError(err instanceof Error?err.message:'Error de conexión.') }
     finally { setLoading(false) }
   }
@@ -42,10 +43,11 @@ export default function ThirdPartiesPage({token}:{token:string}) {
 
   const visible=useMemo(()=>parties.filter(p=>{
     const matchesType=filter==='ALL'||p.party_type===filter
+    const matchesStatus=statusFilter==='ALL'||(statusFilter==='ACTIVE'&&p.is_active)||(statusFilter==='INACTIVE'&&!p.is_active)
     const q=search.trim().toLocaleLowerCase()
     const matchesSearch=!q||[p.display_name,p.document_number||'',p.email||'',p.phone||''].some(v=>v.toLocaleLowerCase().includes(q))
-    return matchesType&&matchesSearch
-  }),[parties,filter,search])
+    return matchesType&&matchesStatus&&matchesSearch
+  }),[parties,filter,statusFilter,search])
 
   async function create(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setSaving(true);setError('');setNotice('')
@@ -87,7 +89,7 @@ export default function ThirdPartiesPage({token}:{token:string}) {
       </section>
       <section className="panel third-party-list-panel">
         <div className="panel-heading"><div><h2>Directorio</h2><p>{parties.length} registros · {parties.filter(p=>p.is_active).length} activos</p></div><Users size={19}/></div>
-        <div className="third-party-filters"><label className="third-party-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar por nombre, documento o contacto"/></label><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="ALL">Todos</option>{types.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></div>
+        <div className="third-party-filters"><label className="third-party-search"><Search size={15}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar por nombre, documento o contacto"/></label><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="ALL">Todos los tipos</option>{types.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="ALL">Todos los estados</option><option value="ACTIVE">Activos</option><option value="INACTIVE">Inactivos</option></select></div>
         {loading?<div className="table-empty">Cargando terceros…</div>:visible.length===0?<div className="table-empty">No hay terceros que coincidan con la búsqueda.</div>:
           <div className="accounts-table-wrap"><table className="accounts-table third-party-table"><thead><tr><th>Tercero</th><th>Tipo</th><th>Documento</th><th>Contacto</th><th>Estado</th><th>Acción</th></tr></thead><tbody>{visible.map(p=><tr key={p.id}><td><b>{p.display_name}</b></td><td>{types.find(t=>t.value===p.party_type)?.label||p.party_type}</td><td>{p.document_type||'—'} {p.document_number||''}</td><td>{p.phone||p.email||'—'}</td><td><span className={p.is_active?'party-active':'party-inactive'}>{p.is_active?'Activo':'Inactivo'}</span></td><td>{p.is_active?<button className="text-button" disabled={saving} onClick={()=>void deactivate(p.id)}>Desactivar</button>:'—'}</td></tr>)}</tbody></table></div>}
         <p className="cash-note">Los terceros inactivos no se podrán seleccionar en nuevos comprobantes. Los comprobantes anteriores conservan su asociación e historial.</p>
