@@ -91,7 +91,17 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
     cycles = db.scalar(select(text("count(*)")).select_from(ProductionCycleMirror).where(ProductionCycleMirror.business_id == ctx.business_id)) or 0
     records = db.execute(text("SELECT source_entity, count(*)::int AS total FROM biofloc_source_records WHERE business_id=:business_id GROUP BY source_entity ORDER BY source_entity"), {"business_id": str(ctx.business_id)}).mappings().all()
     latest = db.execute(text("SELECT status, started_at, finished_at, records_read, records_written, error_summary FROM integration_sync_runs WHERE business_id=:business_id AND source_system='BIOFLOC' ORDER BY started_at DESC LIMIT 1"), {"business_id": str(ctx.business_id)}).mappings().first()
-    return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
+    cycle_rows = db.execute(text("""
+        SELECT c.source_cycle_id, c.source_tank_id, c.cycle_code, c.status, c.stocking_date, c.closing_date,
+               s.direct_cost, s.harvested_kg, s.sold_kg, s.cost_per_kg, s.synced_at AS cost_synced_at
+        FROM production_cycles_mirror c
+        LEFT JOIN biofloc_cycle_cost_snapshots s
+          ON s.business_id=c.business_id AND s.source_cycle_id=c.source_cycle_id
+        WHERE c.business_id=:business_id
+        ORDER BY c.stocking_date DESC NULLS LAST, c.cycle_code
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+    snapshots = db.scalar(select(text("count(*)")).select_from(text("biofloc_cycle_cost_snapshots")).where(text("business_id = :business_id")).params(business_id=str(ctx.business_id))) or 0
+    return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "cost_snapshots": int(snapshots), "cycles": [dict(r) for r in cycle_rows], "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
 
 
 @router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
