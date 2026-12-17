@@ -96,7 +96,7 @@ export default function VouchersPage({token}:{token:string}) {
       document.body.appendChild(link)
       link.click()
       link.remove()
-      URL.revokeObjectURL(objectUrl)
+      window.setTimeout(()=>URL.revokeObjectURL(objectUrl), 60_000)
     } catch(err) { setError(err instanceof Error?err.message:'No fue posible descargar el soporte.') }
   }
   async function postVoucher(id:string) {
