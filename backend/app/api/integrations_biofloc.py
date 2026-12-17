@@ -70,7 +70,7 @@ def _number(value):
 
 
 def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str], product_units: dict[str, str]):
-    source_id = row.get("id")
+    source_id = row.get("id") if row.get("id") is not None else row.get("producto_id")
     if source_id is None:
         return None
     cycle_id = row.get("lote_id")
@@ -163,6 +163,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         product_units = {str(product["producto_id"]): str(product.get("unidad_comercial") or product.get("unidad"))
                          for product in product_stock if product.get("producto_id") is not None and (product.get("unidad_comercial") or product.get("unidad"))}
         entities = {
+            "productos": product_stock,
             "lotes": lots,
             "compras": _request_json("/api/v1/compras/", token=token),
             "aplicaciones_biofloc": _request_json("/api/v1/aplicaciones-biofloc/", token=token),
