@@ -69,7 +69,7 @@ def _number(value):
         return None
 
 
-def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str]):
+def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str], product_units: dict[str, str]):
     source_id = row.get("id")
     if source_id is None:
         return None
@@ -88,7 +88,7 @@ def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], referenc
     event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
     quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
     amount = _number(row.get("valor") or row.get("total") or row.get("costo_total") or row.get("subtotal"))
-    unit = row.get("unidad") or row.get("unidad_medida") or row.get("unit")
+    unit = row.get("unidad") or row.get("unidad_medida") or row.get("unit") or product_units.get(str(row.get("producto_id")))
     return str(source_id), source_cycle_id, str(tank_id) if tank_id is not None else None, event_date, quantity, str(unit) if unit else None, amount
 
 
@@ -157,6 +157,11 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             conditioning_rows.extend(_request_json(
                 f"/api/v1/acondicionamientos-biofloc-estanque/lote/{lot['id']}", token=token
             ) or [])
+        product_stock = _request_json("/api/v1/productos/stock", token=token)
+        if not isinstance(product_stock, list):
+            raise HTTPException(status_code=502, detail="El catálogo de unidades de Biofloc no tiene el formato esperado.")
+        product_units = {str(product["producto_id"]): str(product.get("unidad_comercial") or product.get("unidad"))
+                         for product in product_stock if product.get("producto_id") is not None and (product.get("unidad_comercial") or product.get("unidad"))}
         entities = {
             "lotes": lots,
             "compras": _request_json("/api/v1/compras/", token=token),
@@ -181,7 +186,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key)
+                vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key, product_units)
                 if vals is None:
                     continue
                 source_id, source_cycle_id, tank_id, event_date, quantity, unit, amount = vals
