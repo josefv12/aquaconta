@@ -7,6 +7,7 @@ from app.api.vouchers import router as vouchers_router
 from app.api.periods import router as periods_router
 from app.api.reports import router as reports_router
 from app.api.cash import router as cash_router
+from app.api.third_parties import router as third_parties_router
 from app.core.config import settings
 
 app = FastAPI(title=settings.app_name, version="0.1.0", description="API financiera y contable de AquaConta")
@@ -18,6 +19,7 @@ app.include_router(periods_router, prefix=settings.api_v1_prefix)
 app.include_router(accounts_router, prefix=settings.api_v1_prefix)
 app.include_router(reports_router, prefix=settings.api_v1_prefix)
 app.include_router(cash_router, prefix=settings.api_v1_prefix)
+app.include_router(third_parties_router, prefix=settings.api_v1_prefix)
 
 @app.get("/", tags=["Sistema"])
 def root() -> dict[str,str]:
