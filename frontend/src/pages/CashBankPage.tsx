@@ -16,6 +16,7 @@ type Movement = {
 type CashData = { currency: string; accounts: CashAccount[]; movements: Movement[]; total_balance: string }
 type Account = { id: string; code: string; name: string; is_postable: boolean; is_active: boolean }
 type Period = { id: string; year: number; month: number; status: string }
+type ThirdParty = { id: string; party_type: string; display_name: string; document_number: string | null }
 type Operation = 'RECEIPT' | 'PAYMENT' | 'TRANSFER'
 type Draft = { id: string; voucher_number: number; description: string; debit_total: string; credit_total: string }
 
@@ -23,6 +24,9 @@ export default function CashBankPage({ token, onOpenVouchers }: { token: string;
   const [data, setData] = useState<CashData | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [periods, setPeriods] = useState<Period[]>([])
+  const [thirdParties, setThirdParties] = useState<ThirdParty[]>([])
+  const [thirdPartyId, setThirdPartyId] = useState('')
+  const [externalReference, setExternalReference] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -49,12 +53,13 @@ export default function CashBankPage({ token, onOpenVouchers }: { token: string;
   async function load() {
     setLoading(true); setError('')
     try {
-      const [cash, chart, accountingPeriods] = await Promise.all([
-        request('/cash-accounts'), request('/accounts'), request('/periods'),
+      const [cash, chart, accountingPeriods, parties] = await Promise.all([
+        request('/cash-accounts'), request('/accounts'), request('/periods'), request('/third-parties'),
       ])
       setData(cash as CashData)
       setAccounts(chart as Account[])
       setPeriods(accountingPeriods as Period[])
+      setThirdParties(parties as ThirdParty[])
       const cashAccounts = (cash as CashData).accounts
       if (!cashAccountId && cashAccounts.length) setCashAccountId(cashAccounts[0].id)
       const open = (accountingPeriods as Period[]).find(p => p.status === 'OPEN' || p.status === 'REOPENED')
@@ -73,7 +78,7 @@ export default function CashBankPage({ token, onOpenVouchers }: { token: string;
   const totalCredits = useMemo(() => (data?.movements || []).reduce((sum, row) => sum + Number(row.credit), 0), [data])
 
   function resetForm() {
-    setAmount(''); setDescription(''); setDraft(null); setEntryDate(today())
+    setAmount(''); setDescription(''); setDraft(null); setEntryDate(today()); setThirdPartyId(''); setExternalReference('')
   }
 
   async function createMovement(event: FormEvent<HTMLFormElement>) {
@@ -91,7 +96,7 @@ export default function CashBankPage({ token, onOpenVouchers }: { token: string;
         : operation === 'RECEIPT' ? [cashLine, counterpartLine] : [counterpartLine, cashLine]
       const result = await request('/vouchers', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voucher_type: operation, accounting_period_id: periodId, entry_date: entryDate, description: description.trim(), lines }),
+        body: JSON.stringify({ voucher_type: operation, accounting_period_id: periodId, entry_date: entryDate, description: description.trim(), third_party_id: thirdPartyId || null, external_reference: externalReference.trim() || null, lines }),
       }) as Draft
       setDraft(result)
       setNotice('Borrador creado. Revisa la operación y contabilízala para actualizar los saldos.')
@@ -144,11 +149,12 @@ export default function CashBankPage({ token, onOpenVouchers }: { token: string;
           <label>Periodo contable<select value={periodId} onChange={e => setPeriodId(e.target.value)} required disabled={!!draft}><option value="">Selecciona periodo abierto</option>{openPeriods.map(p => <option key={p.id} value={p.id}>{p.month}/{p.year}</option>)}</select></label>
           <label>Valor (COP)<input type="number" min="0.01" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" required disabled={!!draft}/></label>
         </div>
+        <div className="voucher-meta"><label>Tercero (opcional)<select value={thirdPartyId} onChange={e => setThirdPartyId(e.target.value)} disabled={!!draft}><option value="">Sin tercero asociado</option>{thirdParties.map(p => <option key={p.id} value={p.id}>{p.display_name}{p.document_number ? ' · ' + p.document_number : ''}</option>)}</select></label><label>Referencia externa<input value={externalReference} onChange={e => setExternalReference(e.target.value)} placeholder="Factura, recibo, referencia" maxLength={120} disabled={!!draft}/></label></div>
         <label>Descripción<input value={description} onChange={e => setDescription(e.target.value)} placeholder="Ej. Venta de tilapia / compra de alimento" minLength={3} maxLength={1000} required disabled={!!draft}/></label>
         {!draft ? <button className="login-submit voucher-submit" disabled={saving || !periodId || !cashAccountId || !amount || !description.trim() || (operation !== 'TRANSFER' && !counterpartId) || (operation === 'TRANSFER' && !destinationAccountId)}>{saving ? 'Guardando…' : 'Crear borrador'}</button> :
           <div className="voucher-totals"><div><span>Borrador #{draft.voucher_number}</span><b>{money.format(Number(draft.debit_total))}</b></div><div><span>Débitos y créditos balanceados</span><b>{money.format(Number(draft.credit_total))}</b></div><button type="button" className="login-submit voucher-submit" disabled={saving} onClick={() => void postMovement()}>{saving ? 'Contabilizando…' : 'Confirmar y contabilizar'}</button><button type="button" className="text-button" disabled={saving} onClick={resetForm}>Cancelar borrador (conservar en comprobantes)</button></div>}
       </form>
-      <p className="cash-note">Cada movimiento se guarda como comprobante. Ingresos: débito a caja/banco; egresos: crédito a caja/banco; traslados: débito a destino y crédito a origen. El tercero y los archivos soporte aún no están habilitados como datos persistentes.</p>
+      <p className="cash-note">Cada movimiento se guarda como comprobante. Ingresos: débito a caja/banco; egresos: crédito a caja/banco; traslados: débito a destino y crédito a origen. El tercero y la referencia externa se guardan en el comprobante. La carga del archivo soporte está en preparación.</p>
     </section>
 
     <section className="panel cash-movements-panel">
