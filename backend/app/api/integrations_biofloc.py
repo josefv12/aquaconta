@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -149,6 +149,65 @@ def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session 
             "items":[dict(row) for row in rows],
             "totals":{"purchased_value":totals["purchases"],"consumed_value":totals["consumption"],
                       "on_hand_value":totals["purchases"]-totals["consumption"]}}
+
+
+@router.get("/inventory/kardex", summary="Kardex detallado de movimientos de inventario")
+def biofloc_inventory_kardex(
+    product_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    params = {"business_id": str(ctx.business_id), "limit": limit}
+    product_filter = ""
+    if product_id:
+        product_filter = "AND m.payload->>'producto_id'=:product_id"
+        params["product_id"] = product_id
+    rows = db.execute(text(f"""
+        WITH movements AS (
+            SELECT m.source_id, m.payload->>'producto_id' AS product_id,
+                   p.payload->>'codigo' AS product_code, p.payload->>'nombre' AS product_name,
+                   m.event_date, m.payload->>'fecha_hora' AS source_timestamp,
+                   m.payload->>'tipo_movimiento_id' AS movement_type_id,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN 'ENTRADA'
+                        WHEN '2' THEN 'SALIDA' ELSE 'NO_CLASIFICADO' END AS movement_type,
+                   m.payload->>'referencia_tipo' AS reference_type,
+                   m.payload->>'referencia_id' AS reference_id,
+                   m.source_cycle_id, m.quantity, m.unit,
+                   NULLIF(m.payload->>'costo_unitario','')::numeric AS unit_cost,
+                   m.amount AS total_cost,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN COALESCE(m.quantity,0)
+                        WHEN '2' THEN -COALESCE(m.quantity,0) ELSE 0 END AS signed_quantity,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN COALESCE(m.amount,0)
+                        WHEN '2' THEN -COALESCE(m.amount,0) ELSE 0 END AS signed_value
+            FROM biofloc_source_records m
+            LEFT JOIN biofloc_source_records p
+              ON p.business_id=m.business_id AND p.source_entity='productos'
+             AND p.source_id=m.payload->>'producto_id'
+            WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+              {product_filter}
+        ), balances AS (
+            SELECT *, SUM(signed_quantity) OVER (PARTITION BY product_id ORDER BY event_date, source_id
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_quantity,
+                   SUM(signed_value) OVER (PARTITION BY product_id ORDER BY event_date, source_id
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_value
+            FROM movements
+        )
+        SELECT * FROM balances ORDER BY event_date DESC NULLS LAST, source_id DESC LIMIT :limit
+    """), params).mappings().all()
+    checks = db.execute(text("""
+        SELECT COUNT(*)::int AS movement_count,
+               COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id' NOT IN ('1','2'))::int AS unknown_types,
+               COUNT(*) FILTER (WHERE source_cycle_id IS NULL
+                    AND COALESCE(payload->>'referencia_tipo','')<>'DETALLE_COMPRA')::int AS unlinked_non_purchase,
+               COUNT(*) FILTER (WHERE payload->>'referencia_tipo'='DETALLE_COMPRA')::int AS purchase_receipts
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+    """), {"business_id": str(ctx.business_id)}).mappings().one()
+    return {"items": [dict(row) for row in rows], "checks": dict(checks),
+            "limit": limit, "product_id": product_id,
+            "valuation_note": "Saldos acumulados al costo registrado por Biofloc; no constituyen todavía una valoración por promedio ponderado móvil."}
+
 
 @router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
 def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
