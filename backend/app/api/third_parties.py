@@ -12,11 +12,11 @@ router = APIRouter(prefix="/third-parties", tags=["Terceros"])
 WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
 
 @router.get("", response_model=list[ThirdPartyOut], summary="Listar terceros")
-def list_third_parties(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    return list(db.scalars(select(ThirdParty).where(
-        ThirdParty.business_id == ctx.business_id,
-        ThirdParty.is_active.is_(True)
-    ).order_by(ThirdParty.display_name).limit(500)).all())
+def list_third_parties(include_inactive: bool = False, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    query = select(ThirdParty).where(ThirdParty.business_id == ctx.business_id)
+    if not include_inactive:
+        query = query.where(ThirdParty.is_active.is_(True))
+    return list(db.scalars(query.order_by(ThirdParty.display_name).limit(500)).all())
 
 @router.post("", response_model=ThirdPartyOut, status_code=status.HTTP_201_CREATED, summary="Crear tercero")
 def create_third_party(payload: ThirdPartyCreate, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
