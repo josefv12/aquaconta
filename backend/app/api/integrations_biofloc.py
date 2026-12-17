@@ -151,6 +151,95 @@ def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session 
                       "on_hand_value":totals["purchases"]-totals["consumption"]}}
 
 
+
+@router.get("/inventory/valuation", summary="Valorización de inventario por promedio ponderado móvil")
+def biofloc_inventory_valuation(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(text("""
+        SELECT m.source_id, m.payload->>'producto_id' AS product_id,
+               p.payload->>'codigo' AS product_code, p.payload->>'nombre' AS product_name,
+               m.event_date, m.payload->>'fecha_hora' AS source_timestamp,
+               m.payload->>'tipo_movimiento_id' AS movement_type_id,
+               m.payload->>'referencia_tipo' AS reference_type,
+               m.payload->>'referencia_id' AS reference_id,
+               m.quantity, m.unit, m.amount AS source_amount,
+               NULLIF(m.payload->>'costo_unitario','')::numeric AS source_unit_cost
+        FROM biofloc_source_records m
+        LEFT JOIN biofloc_source_records p
+          ON p.business_id=m.business_id AND p.source_entity='productos'
+         AND p.source_id=m.payload->>'producto_id'
+        WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+        ORDER BY m.event_date, m.source_id::bigint
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+
+    states = {}
+    history = []
+    issues = []
+    for row in rows:
+        pid = str(row["product_id"])
+        state = states.setdefault(pid, {
+            "product_id": pid, "code": row["product_code"], "name": row["product_name"],
+            "unit": row["unit"], "quantity": Decimal("0"), "value": Decimal("0"),
+            "purchased_quantity": Decimal("0"), "purchased_value": Decimal("0"),
+            "issued_quantity": Decimal("0"), "issued_value": Decimal("0"),
+        })
+        qty = Decimal(str(row["quantity"] or 0))
+        source_amount = Decimal(str(row["source_amount"] or 0))
+        movement_type = str(row["movement_type_id"])
+        if qty < 0 or source_amount < 0:
+            issues.append({"movement_id": row["source_id"], "reason": "Cantidad o costo de origen negativo."})
+            continue
+        if movement_type == "1":
+            state["quantity"] += qty
+            state["value"] += source_amount
+            state["purchased_quantity"] += qty
+            state["purchased_value"] += source_amount
+            average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+            calculated_amount = source_amount
+        elif movement_type == "2":
+            if qty > state["quantity"]:
+                issues.append({"movement_id": row["source_id"], "reason": "Salida superior a la existencia disponible."})
+                continue
+            average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+            calculated_amount = average * qty
+            state["quantity"] -= qty
+            state["value"] -= calculated_amount
+            state["issued_quantity"] += qty
+            state["issued_value"] += calculated_amount
+        else:
+            issues.append({"movement_id": row["source_id"], "reason": "Tipo de movimiento no soportado."})
+            continue
+        history.append({
+            "source_id": row["source_id"], "product_id": pid, "product_name": state["name"],
+            "event_date": row["event_date"].isoformat() if row["event_date"] else None,
+            "movement_type": "ENTRADA" if movement_type == "1" else "SALIDA",
+            "reference_type": row["reference_type"], "reference_id": row["reference_id"],
+            "quantity": qty, "unit": state["unit"], "average_unit_cost": average,
+            "calculated_amount": calculated_amount, "source_amount": source_amount,
+            "cost_difference": calculated_amount - source_amount,
+            "balance_quantity": state["quantity"], "balance_value": state["value"],
+        })
+    items = []
+    for state in states.values():
+        avg = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+        items.append({
+            **state, "average_unit_cost": avg,
+        })
+    history.sort(key=lambda x: (x["event_date"] or "", int(x["source_id"])), reverse=True)
+    return {
+        "method": "MOVING_WEIGHTED_AVERAGE",
+        "status": "VALID" if not issues else "REQUIRES_REVIEW",
+        "items": items, "recent_movements": history[:100], "issues": issues,
+        "totals": {
+            "purchased_value": sum((s["purchased_value"] for s in states.values()), Decimal("0")),
+            "consumed_value": sum((s["issued_value"] for s in states.values()), Decimal("0")),
+            "on_hand_value": sum((s["value"] for s in states.values()), Decimal("0")),
+        },
+        "note": "Cálculo informativo por promedio ponderado móvil sobre movimientos importados; no genera asientos ni modifica Biofloc.",
+    }
+
 @router.get("/inventory/kardex", summary="Kardex detallado de movimientos de inventario")
 def biofloc_inventory_kardex(
     product_id: str | None = None,
