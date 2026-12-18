@@ -152,6 +152,79 @@ def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session 
 
 
 
+
+@router.get("/cycles/{source_cycle_id}/cost-trace", summary="Trazabilidad y conciliación de costos por ciclo")
+def biofloc_cycle_cost_trace(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    snapshot = db.execute(text("""
+        SELECT cycle_code,direct_cost,fingerling_cost,feed_cost,biofloc_input_cost,
+               other_direct_cost,tank_cost_unallocated,harvested_kg,sold_kg,cost_per_kg,
+               source_payload
+        FROM biofloc_cycle_cost_snapshots
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="No existe resumen de costos para este ciclo.")
+    movements = db.execute(text("""
+        SELECT m.payload->>'referencia_tipo' AS reference_type,
+               p.payload->>'nombre' AS product_name, m.unit,
+               COUNT(*)::int AS movement_count,
+               COALESCE(SUM(m.quantity),0) AS quantity,
+               COALESCE(SUM(m.amount),0) AS source_cost
+        FROM biofloc_source_records m
+        LEFT JOIN biofloc_source_records p
+          ON p.business_id=m.business_id AND p.source_entity='productos'
+         AND p.source_id=m.payload->>'producto_id'
+        WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+          AND m.payload->>'tipo_movimiento_id'='2'
+          AND m.source_cycle_id=:cycle_id
+        GROUP BY 1,2,3 ORDER BY 1,2
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().all()
+    totals = db.execute(text("""
+        SELECT COUNT(*)::int AS movements,
+               COUNT(*) FILTER (WHERE source_cycle_id IS NULL)::int AS unlinked,
+               COALESCE(SUM(amount),0) AS movement_cost
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+          AND payload->>'tipo_movimiento_id'='2'
+    """), {"business_id": str(ctx.business_id)}).mappings().one()
+    by_type = {}
+    for row in movements:
+        key = row["reference_type"] or "SIN_CLASIFICAR"
+        by_type[key] = by_type.get(key, Decimal("0")) + Decimal(str(row["source_cost"] or 0))
+    fingerlings = by_type.get("SIEMBRA", Decimal("0"))
+    feed = by_type.get("ALIMENTACION", Decimal("0"))
+    biofloc_inputs = by_type.get("ACONDICIONAMIENTO_BIOFLOC", Decimal("0")) + by_type.get("APLICACION_BIOFLOC", Decimal("0"))
+    traced_cost = sum((Decimal(str(row["source_cost"] or 0)) for row in movements), Decimal("0"))
+    reported = Decimal(str(snapshot["direct_cost"] or 0))
+    return {
+        "cycle_code": snapshot["cycle_code"],
+        "source_cycle_id": source_cycle_id,
+        "cost_components": {
+            "fingerling_cost": fingerlings,
+            "feed_cost": feed,
+            "biofloc_input_cost": biofloc_inputs,
+            "other_direct_cost": Decimal(str(snapshot["other_direct_cost"] or 0)),
+            "tank_cost_unallocated": Decimal(str(snapshot["tank_cost_unallocated"] or 0)),
+        },
+        "movement_detail": [dict(row) for row in movements],
+        "reconciliation": {
+            "source_snapshot_direct_cost": reported,
+            "traced_inventory_issue_cost": traced_cost,
+            "difference": traced_cost - reported,
+            "all_issue_movements": totals["movements"],
+            "unlinked_issue_movements": totals["unlinked"],
+            "cycle_trace_complete": totals["unlinked"] == 0 and traced_cost == reported,
+        },
+        "harvested_kg": snapshot["harvested_kg"],
+        "sold_kg": snapshot["sold_kg"],
+        "cost_per_kg": snapshot["cost_per_kg"],
+        "note": "Trazabilidad basada en salidas de inventario; compras permanecen como inventario hasta su consumo. Sin asientos automáticos.",
+    }
+
 @router.get("/inventory/valuation", summary="Valorización de inventario por promedio ponderado móvil")
 def biofloc_inventory_valuation(
     ctx: AuthContext = Depends(get_auth_context),
