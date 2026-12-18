@@ -171,7 +171,7 @@ def biofloc_inventory_valuation(
           ON p.business_id=m.business_id AND p.source_entity='productos'
          AND p.source_id=m.payload->>'producto_id'
         WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
-        ORDER BY m.event_date, m.source_id::bigint
+        ORDER BY COALESCE(NULLIF(m.payload->>'fecha_hora','')::timestamptz, m.event_date::timestamp AT TIME ZONE 'UTC'), m.source_id::bigint
     """), {"business_id": str(ctx.business_id)}).mappings().all()
 
     states = {}
