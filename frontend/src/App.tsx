@@ -69,6 +69,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
+type BioflocHistory = { biometry_history:{id:string;measured_at:string;sample_count:string;sample_total_g:string;average_weight_g:string|null}[]; daily_operational_history:{date:string;feed_kg:string;feed_cost:string;feeding_events:number;issue_cost?:string}[]; totals:{biometry_records:number;feeding_events:number;feed_quantity_kg:string;feed_cost:string;issue_cost:string}; data_quality:{biometry_records_same_day:number;note:string} }
 type BioflocProduction = { cycle_code:string; stocked_fish:number; mortality_count:number; harvested_fish:number; estimated_live_population:number; mortality_events:number; latest_biometry:{biometry_id:string;date:string;sample_count:string;sample_total_g:string;average_weight_g:string}|null; estimated_live_biomass_kg:string|null; accumulated_direct_cost:string; estimated_cost_per_live_kg:string|null; biomass_status:string; method_note:string }
 type BioflocCostTrace = { cycle_code:string; cost_components:{fingerling_cost:string;feed_cost:string;biofloc_input_cost:string;other_direct_cost:string;tank_cost_unallocated:string}; reconciliation:{source_snapshot_direct_cost:string;traced_inventory_issue_cost:string;difference:string;all_issue_movements:number;unlinked_issue_movements:number;cycle_trace_complete:boolean}; harvested_kg:string; sold_kg:string; cost_per_kg:string|null; movement_detail:{reference_type:string;product_name:string;unit:string;movement_count:number;quantity:string;source_cost:string}[] }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
@@ -83,6 +84,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
   const [valuation,setValuation]=useState<BioflocValuation|null>(null)
   const [costTrace,setCostTrace]=useState<BioflocCostTrace|null>(null)
   const [production,setProduction]=useState<BioflocProduction|null>(null)
+  const [history,setHistory]=useState<BioflocHistory|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -97,6 +99,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const firstCycle=(result as BioflocStatus).cycles?.[0]
       if(firstCycle){const cr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/cost-trace',{headers:{Authorization:'Bearer '+token}});const cv=await cr.json();if(!cr.ok)throw new Error(cv.detail||'No se pudo consultar la trazabilidad de costos.');setCostTrace(cv as BioflocCostTrace)}else setCostTrace(null)
       if(firstCycle){const pr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/production',{headers:{Authorization:'Bearer '+token}});const pv=await pr.json();if(!pr.ok)throw new Error(pv.detail||'No se pudo consultar biomasa y población.');setProduction(pv as BioflocProduction)}else setProduction(null)
+      if(firstCycle){const hr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/history',{headers:{Authorization:'Bearer '+token}});const hv=await hr.json();if(!hr.ok)throw new Error(hv.detail||'No se pudo consultar el historial productivo.');setHistory(hv as BioflocHistory)}else setHistory(null)
       const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})
       const iv=await ir.json()
       if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
@@ -150,6 +153,19 @@ function BioflocIntegrationPage({token}:{token:string}) {
         </div>
         <div className="notice"><Activity size={17}/><span>Última biometría: {production?.latest_biometry?.date?new Date(production.latest_biometry.date).toLocaleString('es-CO'):'Sin registros'} · Peso promedio: {production?.latest_biometry?Number(production.latest_biometry.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'} · Muestra: {production?.latest_biometry?.sample_count||'—'} peces.</span></div>
         <p className="muted-tag">Costo directo acumulado: {money.format(Number(production?.accumulated_direct_cost||0))}. El costo por kg vivo es un indicador provisional de gestión; no equivale al costo definitivo por kg cosechado. La biomasa es una estimación técnica, no una cosecha ni inventario contable definitivo. {production?.method_note||''}</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Historial de crecimiento y operación</h2><p>Mediciones biométricas y consumo de alimento registrados en Biofloc.</p></div><span className="muted-tag">{history?.totals.biometry_records||0} biometrías</span></div>
+        <div className="metric-grid">
+          <Metric title="Muestras biométricas" value={String(history?.totals.biometry_records||0)} icon={<Activity/>} note="Registros originales" tone="blue"/>
+          <Metric title="Eventos de alimentación" value={String(history?.totals.feeding_events||0)} icon={<Fish/>} note="Registros sincronizados" tone="green"/>
+          <Metric title="Alimento suministrado" value={Number(history?.totals.feed_quantity_kg||0).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg'} icon={<Package/>} note="Suma de alimentaciones" tone="orange"/>
+          <Metric title="Costo de salidas" value={money.format(Number(history?.totals.issue_cost||0))} icon={<Activity/>} note="Movimientos de inventario vinculados" tone="purple"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha biometría</th><th>Peso promedio</th><th>Muestra</th><th>Peso total muestra</th></tr></thead><tbody>{(history?.biometry_history||[]).slice().reverse().map(item=><tr key={item.id}><td>{item.measured_at?new Date(item.measured_at).toLocaleDateString('es-CO',{timeZone:'UTC'}):'—'}</td><td>{item.average_weight_g!==null?Number(item.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'}</td><td>{Number(item.sample_count).toLocaleString('es-CO')}</td><td>{Number(item.sample_total_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g'}</td></tr>)}</tbody></table></div>
+        <div className="panel-heading"><div><h3>Alimentación por día</h3><p>Cantidades realmente registradas; no son proyecciones.</p></div></div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Eventos</th><th>Alimento</th><th>Costo salida inventario</th></tr></thead><tbody>{(history?.daily_operational_history||[]).filter(x=>Number(x.feed_kg)>0).slice().reverse().slice(0,20).map(item=><tr key={item.date}><td>{new Date(item.date+'T12:00:00Z').toLocaleDateString('es-CO',{timeZone:'UTC'})}</td><td>{item.feeding_events}</td><td>{Number(item.feed_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{item.issue_cost?money.format(Number(item.issue_cost)):'—'}</td></tr>)}</tbody></table></div>
+        {(history?.data_quality.biometry_records_same_day||0)>0&&<div className="login-error account-alert">Hay {history?.data_quality.biometry_records_same_day} biometrías adicionales en fechas que tienen más de una medición. Se conservan separadas para no ocultar registros.</div>}
+        <p className="muted-tag">El historial muestra registros fuente sin promediar mediciones repetidas ni inventar valores faltantes. Las diferencias de pesaje deben validarse antes de usarse en proyecciones.</p>
       </section>
       <section className="panel"><div className="panel-heading"><div><h2>Costos trazables por ciclo</h2><p>Consumos reales agrupados por su referencia operativa en Biofloc.</p></div><span className="muted-tag">{costTrace?.reconciliation.cycle_trace_complete?'Conciliado':'Pendiente de revisión'}</span></div>
         <div className="metric-grid">
