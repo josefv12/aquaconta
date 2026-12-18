@@ -69,6 +69,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
+type BioflocCostTrace = { cycle_code:string; cost_components:{fingerling_cost:string;feed_cost:string;biofloc_input_cost:string;other_direct_cost:string;tank_cost_unallocated:string}; reconciliation:{source_snapshot_direct_cost:string;traced_inventory_issue_cost:string;difference:string;all_issue_movements:number;unlinked_issue_movements:number;cycle_trace_complete:boolean}; harvested_kg:string; sold_kg:string; cost_per_kg:string|null; movement_detail:{reference_type:string;product_name:string;unit:string;movement_count:number;quantity:string;source_cost:string}[] }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
 type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
 type BioflocValuation = { method:string; status:string; items:{product_id:string;name:string|null;unit:string|null;quantity:string;value:string;average_unit_cost:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string}; issues:{movement_id:string;reason:string}[]; note:string }
@@ -79,6 +80,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
   const [inventory,setInventory]=useState<BioflocInventory|null>(null)
   const [kardex,setKardex]=useState<BioflocKardex|null>(null)
   const [valuation,setValuation]=useState<BioflocValuation|null>(null)
+  const [costTrace,setCostTrace]=useState<BioflocCostTrace|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -90,6 +92,8 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const result=await response.json()
       if(!response.ok)throw new Error(result.detail||'No se pudo consultar la integración.')
       setData(result as BioflocStatus)
+      const firstCycle=(result as BioflocStatus).cycles?.[0]
+      if(firstCycle){const cr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/cost-trace',{headers:{Authorization:'Bearer '+token}});const cv=await cr.json();if(!cr.ok)throw new Error(cv.detail||'No se pudo consultar la trazabilidad de costos.');setCostTrace(cv as BioflocCostTrace)}else setCostTrace(null)
       const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})
       const iv=await ir.json()
       if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
@@ -132,6 +136,16 @@ function BioflocIntegrationPage({token}:{token:string}) {
       <section className="panel"><div className="panel-heading"><div><h2>Lotes y costos por ciclo</h2><p>El costo por kg se muestra únicamente cuando Biofloc lo reporta.</p></div><button className="text-button" onClick={()=>void load()}>Actualizar ↻</button></div>
         {!data?.cycles?.length?<div className="table-empty"><div className="empty-icon small"><Fish size={19}/></div><span>No hay ciclos espejados todavía. Ejecuta la sincronización para importar los lotes.</span></div>:
         <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Lote</th><th>Estanque</th><th>Estado</th><th>Siembra</th><th>Costo directo</th><th>Cosechado</th><th>Costo / kg</th></tr></thead><tbody>{data.cycles.map(c=><tr key={c.source_cycle_id}><td>{c.cycle_code}</td><td>{c.source_tank_id||'—'}</td><td>{c.status}</td><td>{c.stocking_date||'—'}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?(Number(c.harvested_kg).toLocaleString('es-CO')+' kg'):'—'}</td><td>{c.cost_per_kg?money.format(Number(c.cost_per_kg)):'Pendiente'}</td></tr>)}</tbody></table></div>}
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Costos trazables por ciclo</h2><p>Consumos reales agrupados por su referencia operativa en Biofloc.</p></div><span className="muted-tag">{costTrace?.reconciliation.cycle_trace_complete?'Conciliado':'Pendiente de revisión'}</span></div>
+        <div className="metric-grid">
+          <Metric title="Alevinos" value={money.format(Number(costTrace?.cost_components.fingerling_cost||0))} icon={<Fish/>} note="Siembra" tone="blue"/>
+          <Metric title="Alimentación" value={money.format(Number(costTrace?.cost_components.feed_cost||0))} icon={<Activity/>} note="Alimento consumido" tone="orange"/>
+          <Metric title="Insumos Biofloc" value={money.format(Number(costTrace?.cost_components.biofloc_input_cost||0))} icon={<Package/>} note="Acondicionamiento y aplicaciones" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Referencia</th><th>Producto</th><th>Movimientos</th><th>Cantidad</th><th>Costo</th></tr></thead><tbody>{(costTrace?.movement_detail||[]).map((item,index)=><tr key={item.reference_type+'-'+item.product_name+'-'+index}><td>{item.reference_type}</td><td>{item.product_name}</td><td>{item.movement_count}</td><td>{Number(item.quantity).toLocaleString('es-CO')} {item.unit}</td><td>{money.format(Number(item.source_cost))}</td></tr>)}</tbody></table></div>
+        <div className="notice"><ShieldCheck size={17}/><span>Conciliación: costo reportado {money.format(Number(costTrace?.reconciliation.source_snapshot_direct_cost||0))}; costo trazado {money.format(Number(costTrace?.reconciliation.traced_inventory_issue_cost||0))}; diferencia {money.format(Number(costTrace?.reconciliation.difference||0))}. Movimientos de salida sin vínculo: {costTrace?.reconciliation.unlinked_issue_movements??'—'}.</span></div>
+        <p className="muted-tag">Cosecha: {Number(costTrace?.harvested_kg||0).toLocaleString('es-CO')} kg · Venta: {Number(costTrace?.sold_kg||0).toLocaleString('es-CO')} kg. El costo por kg se calcula cuando exista cosecha registrada.</p>
       </section>
       <section className="panel"><div className="panel-heading"><div><h2>Inventario valorizado</h2><p>Existencias calculadas desde movimientos de Biofloc; valoración provisional.</p></div></div>
         <div className="metric-grid">
