@@ -270,6 +270,14 @@ def biofloc_cycle_history(
             "sample_count": count, "sample_total_g": total,
             "average_weight_g": avg,
         })
+    previous_valid_weight = None
+    for item in biometric_history:
+        current_weight = item["average_weight_g"]
+        item["quality_flag"] = None
+        if current_weight is not None and previous_valid_weight is not None and current_weight < previous_valid_weight * Decimal("0.20"):
+            item["quality_flag"] = "POSIBLE_ERROR_DE_DIGITACION"
+        if current_weight is not None and current_weight >= previous_valid_weight * Decimal("0.20") if previous_valid_weight is not None else current_weight is not None:
+            previous_valid_weight = current_weight
     daily = {}
     for row in feed_rows:
         day = str(row["event_date"])
