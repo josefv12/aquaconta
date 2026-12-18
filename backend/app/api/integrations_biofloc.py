@@ -295,7 +295,6 @@ def biofloc_cycle_history(
             "note": "Se conservan todas las mediciones originales; registros repetidos o atípicos deben revisarse antes de calcular tendencias agregadas.",
         },
     }
-}
 
 @router.get("/cycles/{source_cycle_id}/cost-trace", summary="Trazabilidad y conciliación de costos por ciclo")
 def biofloc_cycle_cost_trace(
