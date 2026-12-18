@@ -128,7 +128,7 @@ def biofloc_cycle_production(
     biometrics = db.execute(text("""
         SELECT source_id,event_date,payload FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='biometrias' AND source_cycle_id=:cycle_id
-        ORDER BY event_date DESC NULLS LAST,source_id::bigint DESC
+        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz DESC NULLS LAST,source_id::bigint DESC
     """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().all()
     mortalities = db.execute(text("""
         SELECT COALESCE(SUM(quantity),0) AS total,COUNT(*)::int AS events
@@ -148,7 +148,7 @@ def biofloc_cycle_production(
         sample_count=Decimal(str(payload.get("cantidad_muestra") or 0))
         sample_total=Decimal(str(payload.get("peso_total_muestra_g") or 0))
         avg=sample_total/sample_count if sample_count>0 else Decimal("0")
-        history.append({"biometry_id":row["source_id"],"date":row["event_date"],
+        history.append({"biometry_id":row["source_id"],"date":payload.get("fecha_hora") or row["event_date"],
                         "sample_count":sample_count,"sample_total_g":sample_total,
                         "average_weight_g":avg,"observations":payload.get("observaciones")})
     latest=history[0] if history else None
@@ -157,12 +157,19 @@ def biofloc_cycle_production(
     live_population=max(Decimal("0"),Decimal(seeded)-mortality_count-harvested_fish)
     average_weight=latest["average_weight_g"] if latest else None
     live_biomass=(live_population*average_weight/Decimal("1000")) if average_weight is not None else None
+    direct_cost = db.execute(text("""
+        SELECT direct_cost FROM biofloc_cycle_cost_snapshots
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).scalar()
+    accumulated_cost = Decimal(str(direct_cost or 0))
+    estimated_cost_per_live_kg = (accumulated_cost/live_biomass) if live_biomass and live_biomass > 0 else None
     return {
         "cycle_id":source_cycle_id,"cycle_code":lot_payload.get("codigo"),
         "stocked_fish":seeded,"mortality_count":mortality_count,
         "harvested_fish":harvested_fish,"estimated_live_population":live_population,
         "mortality_events":mortalities["events"],"latest_biometry":latest,
         "biometry_history":history[:20],"estimated_live_biomass_kg":live_biomass,
+        "accumulated_direct_cost":accumulated_cost,"estimated_cost_per_live_kg":estimated_cost_per_live_kg,
         "biomass_status":"ESTIMATED" if latest else "NO_BIOMETRY",
         "method_note":"Biomasa estimada = población viva (siembra - mortalidades - peces cosechados) × peso promedio de la última biometría. No sustituye un pesaje de cosecha.",
     }
