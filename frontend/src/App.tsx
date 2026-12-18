@@ -71,12 +71,14 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
 type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
+type BioflocValuation = { method:string; status:string; items:{product_id:string;name:string|null;unit:string|null;quantity:string;value:string;average_unit_cost:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string}; issues:{movement_id:string;reason:string}[]; note:string }
 type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
 
 function BioflocIntegrationPage({token}:{token:string}) {
   const [data,setData]=useState<BioflocStatus|null>(null)
   const [inventory,setInventory]=useState<BioflocInventory|null>(null)
   const [kardex,setKardex]=useState<BioflocKardex|null>(null)
+  const [valuation,setValuation]=useState<BioflocValuation|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -96,6 +98,10 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const kv=await kr.json()
       if(!kr.ok)throw new Error(kv.detail||'No se pudo consultar el kardex.')
       setKardex(kv as BioflocKardex)
+      const vr=await fetch(API_URL+'/integrations/biofloc/inventory/valuation',{headers:{Authorization:'Bearer '+token}})
+      const vv=await vr.json()
+      if(!vr.ok)throw new Error(vv.detail||'No se pudo calcular la valoración.')
+      setValuation(vv as BioflocValuation)
     }catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
     finally{setLoading(false)}
   }
@@ -135,6 +141,15 @@ function BioflocIntegrationPage({token}:{token:string}) {
         </div>
         <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Unidad</th><th>Comprado</th><th>Consumido</th><th>Existencia</th><th>Valor existencia</th></tr></thead><tbody>{(inventory?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{item.unit||"—"}</td><td>{Number(item.purchased_quantity).toLocaleString("es-CO")}</td><td>{Number(item.consumed_quantity).toLocaleString("es-CO")}</td><td>{Number(item.on_hand_quantity).toLocaleString("es-CO")}</td><td>{money.format(Number(item.on_hand_value))}</td></tr>)}</tbody></table></div>
         <p className="muted-tag">Valoración provisional basada en los costos registrados por Biofloc. No es todavía un saldo contable definitivo.</p>
+        <div className="panel-heading"><div><h3>Valoración por promedio ponderado móvil</h3><p>Cálculo cronológico informativo; no genera asientos contables.</p></div><span className="muted-tag">{valuation?.status==="VALID"?"Validación superada":"Requiere revisión"}</span></div>
+        <div className="metric-grid">
+          <Metric title="Compras" value={money.format(Number(valuation?.totals.purchased_value||0))} icon={<Package/>} note="Entradas" tone="blue"/>
+          <Metric title="Consumo al promedio" value={money.format(Number(valuation?.totals.consumed_value||0))} icon={<Activity/>} note="Salidas recalculadas" tone="orange"/>
+          <Metric title="Existencia al promedio" value={money.format(Number(valuation?.totals.on_hand_value||0))} icon={<Package/>} note="Saldo calculado" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Existencia</th><th>Costo promedio</th><th>Valor calculado</th></tr></thead><tbody>{(valuation?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{Number(item.quantity).toLocaleString("es-CO")} {item.unit||""}</td><td>{money.format(Number(item.average_unit_cost))}</td><td>{money.format(Number(item.value))}</td></tr>)}</tbody></table></div>
+        {(valuation?.issues.length||0)>0&&<div className="login-error account-alert">{valuation?.issues.length} movimientos requieren revisión.</div>}
+        <p className="muted-tag">Método promedio ponderado móvil. Los costos de Biofloc se conservan para conciliación.</p>
         <div className="panel-heading"><div><h3>Kárdex de movimientos recientes</h3><p>Últimos 100 movimientos; el saldo acumulado respeta fecha e identificador de origen.</p></div></div>
         <div className="metric-grid">
           <Metric title="Movimientos" value={String(kardex?.checks.movement_count??0)} icon={<Activity/>} note="Total importado" tone="blue"/>
