@@ -217,6 +217,86 @@ def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session 
 
 
 
+
+@router.get("/cycles/{source_cycle_id}/history", summary="Evolución histórica de biomasa, alimentación y costos")
+def biofloc_cycle_history(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    params = {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}
+    biometric_rows = db.execute(text("""
+        SELECT source_id, payload->>'fecha_hora' AS measured_at,
+               NULLIF(payload->>'cantidad_muestra','')::numeric AS sample_count,
+               NULLIF(payload->>'peso_total_muestra_g','')::numeric AS sample_total_g
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='biometrias'
+          AND source_cycle_id=:cycle_id
+        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz, source_id::bigint
+    """), params).mappings().all()
+    feed_rows = db.execute(text("""
+        SELECT event_date, payload->>'fecha_hora' AS occurred_at,
+               COALESCE(NULLIF(payload->>'cantidad','')::numeric,quantity,0) AS quantity,
+               p.payload->>'nombre' AS product_name,
+               COALESCE(m.amount,0) AS amount
+        FROM biofloc_source_records m
+        LEFT JOIN biofloc_source_records p
+          ON p.business_id=m.business_id AND p.source_entity='productos'
+         AND p.source_id=m.payload->>'producto_id'
+        WHERE m.business_id=:business_id AND m.source_entity='alimentaciones'
+          AND m.source_cycle_id=:cycle_id
+        ORDER BY event_date, m.source_id::bigint
+    """), params).mappings().all()
+    issue_rows = db.execute(text("""
+        SELECT event_date, payload->>'fecha_hora' AS occurred_at,
+               COALESCE(quantity,0) AS quantity, COALESCE(amount,0) AS amount,
+               payload->>'referencia_tipo' AS reference_type
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+          AND payload->>'tipo_movimiento_id'='2' AND source_cycle_id=:cycle_id
+        ORDER BY event_date, source_id::bigint
+    """), params).mappings().all()
+    biometric_history = []
+    for row in biometric_rows:
+        count = Decimal(str(row["sample_count"] or 0))
+        total = Decimal(str(row["sample_total_g"] or 0))
+        avg = total / count if count > 0 else None
+        biometric_history.append({
+            "id": row["source_id"], "measured_at": row["measured_at"],
+            "sample_count": count, "sample_total_g": total,
+            "average_weight_g": avg,
+        })
+    daily = {}
+    for row in feed_rows:
+        day = str(row["event_date"])
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"feeding_events":0})
+        item["feed_kg"] += Decimal(str(row["quantity"] or 0))
+        item["feed_cost"] += Decimal(str(row["amount"] or 0))
+        item["feeding_events"] += 1
+    for row in issue_rows:
+        day = str(row["event_date"])
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"feeding_events":0,"issue_cost":Decimal("0")})
+        item.setdefault("issue_cost",Decimal("0"))
+        item["issue_cost"] += Decimal(str(row["amount"] or 0))
+    daily_series = sorted(daily.values(), key=lambda x:x["date"])
+    return {
+        "cycle_id": source_cycle_id,
+        "biometry_history": biometric_history,
+        "daily_operational_history": daily_series,
+        "totals": {
+            "biometry_records": len(biometric_history),
+            "feeding_events": len(feed_rows),
+            "feed_quantity_kg": sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0")),
+            "feed_cost": sum((Decimal(str(x["amount"] or 0)) for x in feed_rows),Decimal("0")),
+            "issue_cost": sum((Decimal(str(x["amount"] or 0)) for x in issue_rows),Decimal("0")),
+        },
+        "data_quality": {
+            "biometry_records_same_day": len(biometric_history) - len(set(str(x["measured_at"])[:10] for x in biometric_history if x["measured_at"])),
+            "note": "Se conservan todas las mediciones originales; registros repetidos o atípicos deben revisarse antes de calcular tendencias agregadas.",
+        },
+    }
+}
+
 @router.get("/cycles/{source_cycle_id}/cost-trace", summary="Trazabilidad y conciliación de costos por ciclo")
 def biofloc_cycle_cost_trace(
     source_cycle_id: str,
