@@ -235,25 +235,29 @@ def biofloc_cycle_history(
         ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz, source_id::bigint
     """), params).mappings().all()
     feed_rows = db.execute(text("""
-        SELECT m.event_date, m.payload->>'fecha_hora' AS occurred_at,
-               COALESCE(NULLIF(m.payload->>'cantidad','')::numeric,m.quantity,0) AS quantity,
-               p.payload->>'nombre' AS product_name,
-               COALESCE(m.amount,0) AS amount
-        FROM biofloc_source_records m
-        LEFT JOIN biofloc_source_records p
-          ON p.business_id=m.business_id AND p.source_entity='productos'
-         AND p.source_id=m.payload->>'producto_id'
-        WHERE m.business_id=:business_id AND m.source_entity='alimentaciones'
-          AND m.source_cycle_id=:cycle_id
-        ORDER BY m.event_date, m.source_id::bigint
+        SELECT a.event_date, a.payload->>'fecha_hora' AS occurred_at,
+               COALESCE(NULLIF(a.payload->>'cantidad','')::numeric,a.quantity,0) AS quantity,
+               COALESCE((
+                   SELECT SUM(m.amount) FROM biofloc_source_records m
+                   WHERE m.business_id=a.business_id
+                     AND m.source_entity='movimientos_inventario'
+                     AND m.payload->>'referencia_tipo'='ALIMENTACION'
+                     AND m.payload->>'referencia_id'=a.source_id
+                     AND m.payload->>'tipo_movimiento_id'='2'
+               ),0) AS amount
+        FROM biofloc_source_records a
+        WHERE a.business_id=:business_id AND a.source_entity='alimentaciones'
+          AND a.source_cycle_id=:cycle_id
+        ORDER BY a.event_date, a.source_id::bigint
     """), params).mappings().all()
-    issue_rows = db.execute(text("""
+    biofloc_issue_rows = db.execute(text("""
         SELECT event_date, payload->>'fecha_hora' AS occurred_at,
                COALESCE(quantity,0) AS quantity, COALESCE(amount,0) AS amount,
                payload->>'referencia_tipo' AS reference_type
         FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='movimientos_inventario'
           AND payload->>'tipo_movimiento_id'='2' AND source_cycle_id=:cycle_id
+          AND payload->>'referencia_tipo' IN ('ACONDICIONAMIENTO_BIOFLOC','APLICACION_BIOFLOC')
         ORDER BY event_date, source_id::bigint
     """), params).mappings().all()
     biometric_history = []
@@ -269,15 +273,14 @@ def biofloc_cycle_history(
     daily = {}
     for row in feed_rows:
         day = str(row["event_date"])
-        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"feeding_events":0})
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
         item["feed_kg"] += Decimal(str(row["quantity"] or 0))
         item["feed_cost"] += Decimal(str(row["amount"] or 0))
         item["feeding_events"] += 1
-    for row in issue_rows:
+    for row in biofloc_issue_rows:
         day = str(row["event_date"])
-        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"feeding_events":0,"issue_cost":Decimal("0")})
-        item.setdefault("issue_cost",Decimal("0"))
-        item["issue_cost"] += Decimal(str(row["amount"] or 0))
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
+        item["biofloc_input_cost"] += Decimal(str(row["amount"] or 0))
     daily_series = sorted(daily.values(), key=lambda x:x["date"])
     return {
         "cycle_id": source_cycle_id,
@@ -288,7 +291,7 @@ def biofloc_cycle_history(
             "feeding_events": len(feed_rows),
             "feed_quantity_kg": sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0")),
             "feed_cost": sum((Decimal(str(x["amount"] or 0)) for x in feed_rows),Decimal("0")),
-            "issue_cost": sum((Decimal(str(x["amount"] or 0)) for x in issue_rows),Decimal("0")),
+            "biofloc_input_cost": sum((Decimal(str(x["amount"] or 0)) for x in biofloc_issue_rows),Decimal("0")),
         },
         "data_quality": {
             "biometry_records_same_day": len(biometric_history) - len(set(str(x["measured_at"])[:10] for x in biometric_history if x["measured_at"])),
