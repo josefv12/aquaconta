@@ -69,6 +69,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
+type BioflocProduction = { cycle_code:string; stocked_fish:number; mortality_count:number; harvested_fish:number; estimated_live_population:number; mortality_events:number; latest_biometry:{biometry_id:string;date:string;sample_count:string;sample_total_g:string;average_weight_g:string}|null; estimated_live_biomass_kg:string|null; biomass_status:string; method_note:string }
 type BioflocCostTrace = { cycle_code:string; cost_components:{fingerling_cost:string;feed_cost:string;biofloc_input_cost:string;other_direct_cost:string;tank_cost_unallocated:string}; reconciliation:{source_snapshot_direct_cost:string;traced_inventory_issue_cost:string;difference:string;all_issue_movements:number;unlinked_issue_movements:number;cycle_trace_complete:boolean}; harvested_kg:string; sold_kg:string; cost_per_kg:string|null; movement_detail:{reference_type:string;product_name:string;unit:string;movement_count:number;quantity:string;source_cost:string}[] }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
 type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
@@ -81,6 +82,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
   const [kardex,setKardex]=useState<BioflocKardex|null>(null)
   const [valuation,setValuation]=useState<BioflocValuation|null>(null)
   const [costTrace,setCostTrace]=useState<BioflocCostTrace|null>(null)
+  const [production,setProduction]=useState<BioflocProduction|null>(null)
   const [loading,setLoading]=useState(true)
   const [syncing,setSyncing]=useState(false)
   const [error,setError]=useState('')
@@ -94,6 +96,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
       setData(result as BioflocStatus)
       const firstCycle=(result as BioflocStatus).cycles?.[0]
       if(firstCycle){const cr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/cost-trace',{headers:{Authorization:'Bearer '+token}});const cv=await cr.json();if(!cr.ok)throw new Error(cv.detail||'No se pudo consultar la trazabilidad de costos.');setCostTrace(cv as BioflocCostTrace)}else setCostTrace(null)
+      if(firstCycle){const pr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/production',{headers:{Authorization:'Bearer '+token}});const pv=await pr.json();if(!pr.ok)throw new Error(pv.detail||'No se pudo consultar biomasa y población.');setProduction(pv as BioflocProduction)}else setProduction(null)
       const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})
       const iv=await ir.json()
       if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
@@ -136,6 +139,16 @@ function BioflocIntegrationPage({token}:{token:string}) {
       <section className="panel"><div className="panel-heading"><div><h2>Lotes y costos por ciclo</h2><p>El costo por kg se muestra únicamente cuando Biofloc lo reporta.</p></div><button className="text-button" onClick={()=>void load()}>Actualizar ↻</button></div>
         {!data?.cycles?.length?<div className="table-empty"><div className="empty-icon small"><Fish size={19}/></div><span>No hay ciclos espejados todavía. Ejecuta la sincronización para importar los lotes.</span></div>:
         <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Lote</th><th>Estanque</th><th>Estado</th><th>Siembra</th><th>Costo directo</th><th>Cosechado</th><th>Costo / kg</th></tr></thead><tbody>{data.cycles.map(c=><tr key={c.source_cycle_id}><td>{c.cycle_code}</td><td>{c.source_tank_id||'—'}</td><td>{c.status}</td><td>{c.stocking_date||'—'}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?(Number(c.harvested_kg).toLocaleString('es-CO')+' kg'):'—'}</td><td>{c.cost_per_kg?money.format(Number(c.cost_per_kg)):'Pendiente'}</td></tr>)}</tbody></table></div>}
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Producción en proceso</h2><p>Población y biomasa estimadas a partir de siembra, mortalidades y última biometría real de Biofloc.</p></div><span className="muted-tag">{production?.biomass_status==='ESTIMATED'?'Estimación operativa':'Sin biometría'}</span></div>
+        <div className="metric-grid">
+          <Metric title="Peces sembrados" value={Number(production?.stocked_fish||0).toLocaleString('es-CO')} icon={<Fish/>} note="Registro de siembra" tone="blue"/>
+          <Metric title="Mortalidad acumulada" value={Number(production?.mortality_count||0).toLocaleString('es-CO')} icon={<Activity/>} note={String(production?.mortality_events||0)+' eventos registrados'} tone="orange"/>
+          <Metric title="Población viva estimada" value={Number(production?.estimated_live_population||0).toLocaleString('es-CO')} icon={<Fish/>} note="Siembra menos mortalidad y cosecha" tone="green"/>
+          <Metric title="Biomasa viva estimada" value={production?.estimated_live_biomass_kg!==null&&production?.estimated_live_biomass_kg!==undefined?Number(production.estimated_live_biomass_kg).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg':'Pendiente'} icon={<Package/>} note="Población × peso promedio" tone="purple"/>
+        </div>
+        <div className="notice"><Activity size={17}/><span>Última biometría: {production?.latest_biometry?.date?new Date(production.latest_biometry.date).toLocaleString('es-CO'):'Sin registros'} · Peso promedio: {production?.latest_biometry?Number(production.latest_biometry.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'} · Muestra: {production?.latest_biometry?.sample_count||'—'} peces.</span></div>
+        <p className="muted-tag">La biomasa es una estimación técnica, no una cosecha ni inventario contable definitivo. {production?.method_note||''}</p>
       </section>
       <section className="panel"><div className="panel-heading"><div><h2>Costos trazables por ciclo</h2><p>Consumos reales agrupados por su referencia operativa en Biofloc.</p></div><span className="muted-tag">{costTrace?.reconciliation.cycle_trace_complete?'Conciliado':'Pendiente de revisión'}</span></div>
         <div className="metric-grid">
