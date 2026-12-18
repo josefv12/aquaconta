@@ -235,8 +235,8 @@ def biofloc_cycle_history(
         ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz, source_id::bigint
     """), params).mappings().all()
     feed_rows = db.execute(text("""
-        SELECT event_date, payload->>'fecha_hora' AS occurred_at,
-               COALESCE(NULLIF(payload->>'cantidad','')::numeric,quantity,0) AS quantity,
+        SELECT m.event_date, m.payload->>'fecha_hora' AS occurred_at,
+               COALESCE(NULLIF(m.payload->>'cantidad','')::numeric,m.quantity,0) AS quantity,
                p.payload->>'nombre' AS product_name,
                COALESCE(m.amount,0) AS amount
         FROM biofloc_source_records m
@@ -245,7 +245,7 @@ def biofloc_cycle_history(
          AND p.source_id=m.payload->>'producto_id'
         WHERE m.business_id=:business_id AND m.source_entity='alimentaciones'
           AND m.source_cycle_id=:cycle_id
-        ORDER BY event_date, m.source_id::bigint
+        ORDER BY m.event_date, m.source_id::bigint
     """), params).mappings().all()
     issue_rows = db.execute(text("""
         SELECT event_date, payload->>'fecha_hora' AS occurred_at,
