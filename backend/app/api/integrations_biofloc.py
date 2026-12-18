@@ -110,6 +110,63 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
     return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "cost_snapshots": int(snapshots), "cycles": [dict(r) for r in cycle_rows], "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
 
 
+
+@router.get("/cycles/{source_cycle_id}/production", summary="Biomasa viva y población estimada por ciclo")
+def biofloc_cycle_production(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    lot = db.execute(text("""
+        SELECT payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='lotes' AND source_id=:source_id
+    """), {"business_id":str(ctx.business_id),"source_id":source_cycle_id}).mappings().first()
+    if not lot:
+        raise HTTPException(status_code=404, detail="No existe el lote sincronizado.")
+    lot_payload = lot["payload"] if isinstance(lot["payload"],dict) else json.loads(lot["payload"])
+    seeded = int(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0)
+    biometrics = db.execute(text("""
+        SELECT source_id,event_date,payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='biometrias' AND source_cycle_id=:cycle_id
+        ORDER BY event_date DESC NULLS LAST,source_id::bigint DESC
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().all()
+    mortalities = db.execute(text("""
+        SELECT COALESCE(SUM(quantity),0) AS total,COUNT(*)::int AS events
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().one()
+    harvest = db.execute(text("""
+        SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
+                                     NULLIF(payload->>'cantidad','')::numeric,0)),0) AS fish,
+               COALESCE(SUM(COALESCE(NULLIF(payload->>'peso_total_kg','')::numeric,0)),0) AS kg
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().one()
+    history=[]
+    for row in biometrics:
+        payload=row["payload"] if isinstance(row["payload"],dict) else json.loads(row["payload"])
+        sample_count=Decimal(str(payload.get("cantidad_muestra") or 0))
+        sample_total=Decimal(str(payload.get("peso_total_muestra_g") or 0))
+        avg=sample_total/sample_count if sample_count>0 else Decimal("0")
+        history.append({"biometry_id":row["source_id"],"date":row["event_date"],
+                        "sample_count":sample_count,"sample_total_g":sample_total,
+                        "average_weight_g":avg,"observations":payload.get("observaciones")})
+    latest=history[0] if history else None
+    mortality_count=Decimal(str(mortalities["total"] or 0))
+    harvested_fish=Decimal(str(harvest["fish"] or 0))
+    live_population=max(Decimal("0"),Decimal(seeded)-mortality_count-harvested_fish)
+    average_weight=latest["average_weight_g"] if latest else None
+    live_biomass=(live_population*average_weight/Decimal("1000")) if average_weight is not None else None
+    return {
+        "cycle_id":source_cycle_id,"cycle_code":lot_payload.get("codigo"),
+        "stocked_fish":seeded,"mortality_count":mortality_count,
+        "harvested_fish":harvested_fish,"estimated_live_population":live_population,
+        "mortality_events":mortalities["events"],"latest_biometry":latest,
+        "biometry_history":history[:20],"estimated_live_biomass_kg":live_biomass,
+        "biomass_status":"ESTIMATED" if latest else "NO_BIOMETRY",
+        "method_note":"Biomasa estimada = población viva (siembra - mortalidades - peces cosechados) × peso promedio de la última biometría. No sustituye un pesaje de cosecha.",
+    }
+
 @router.get("/inventory", summary="Kardex valorizado del inventario espejo de Biofloc")
 def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     rows = db.execute(text("""
@@ -426,6 +483,8 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         entities = {
             "productos": product_stock,
             "lotes": lots,
+            "biometrias": _request_json("/api/v1/biometrias/", token=token),
+            "mortalidades": _request_json("/api/v1/mortalidades/", token=token),
             "compras": _request_json("/api/v1/compras/", token=token),
             "aplicaciones_biofloc": _request_json("/api/v1/aplicaciones-biofloc/", token=token),
             "alimentaciones": _request_json("/api/v1/alimentaciones/", token=token),
