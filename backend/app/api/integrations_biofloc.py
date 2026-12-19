@@ -338,7 +338,14 @@ def biofloc_cycle_history(
         SELECT COALESCE(SUM(quantity),0) FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
     """), params).scalar()
-    current_population = max(Decimal("0"), stocked - Decimal(str(mortality_total or 0)))
+    harvested = db.execute(text("""
+        SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
+                                     NULLIF(payload->>'cantidad','')::numeric,0)),0)
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
+    """), params).scalar()
+    harvested_fish = Decimal(str(harvested or 0))
+    current_population = max(Decimal("0"), stocked - Decimal(str(mortality_total or 0)) - harvested_fish)
     current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
     feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
     biomass_gain_kg = current_biomass_kg - initial_biomass_kg if current_biomass_kg is not None else None
@@ -380,6 +387,7 @@ def biofloc_cycle_history(
             "initial_biomass_kg": initial_biomass_kg,
             "latest_valid_average_weight_g": latest_valid_weight,
             "estimated_live_population": current_population,
+            "harvested_fish": harvested_fish,
             "estimated_live_biomass_kg": current_biomass_kg,
             "feed_consumed_kg": feed_total_kg,
             "estimated_biomass_gain_kg": biomass_gain_kg,
