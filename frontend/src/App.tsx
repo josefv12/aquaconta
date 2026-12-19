@@ -10,7 +10,7 @@ type Session = { access_token: string; user: { full_name: string; email: string 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 const sections: { title: string; items: NavItem[] }[] = [
   { title: 'GENERAL', items: [{ label: 'Panel principal', icon: LayoutDashboard }, { label: 'Ciclos productivos', icon: Fish }] },
-  { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Clientes y proveedores', icon: Users }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }] },
+  { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Clientes y proveedores', icon: Users }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }, { label: 'Gastos', icon: Banknote }] },
   { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
 ]
 const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
@@ -53,7 +53,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
       <div className="content">
-        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Panel principal" ? <>
+        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Gastos" ? <BioflocExpensesPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
         <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
         <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
@@ -63,6 +63,57 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
         </> : <section className="panel module-placeholder"><div className="eyebrow">MÓDULO EN CONSTRUCCIÓN</div><h2>{active}</h2><p>Este módulo está en el plan de desarrollo de AquaConta. Seguiremos habilitándolo por etapas.</p></section>}
       </div>
     </main>
+  </div>
+}
+
+
+
+type BioflocExpense = {
+  source_id: string
+  date: string | null
+  category_name: string | null
+  description: string | null
+  amount: string
+  provider: string | null
+  source_cycle_id: string | null
+  source_tank_id: string | null
+  destination: "CYCLE" | "TANK_PENDING" | "GENERAL"
+}
+type BioflocExpenseResponse = {
+  items: BioflocExpense[]
+  totals: { direct_cycle: string; tank_pending: string; general: string; total: string; count: number }
+  allocation_note: string
+}
+function BioflocExpensesPage({token}:{token:string}) {
+  const [data,setData] = useState<BioflocExpenseResponse|null>(null)
+  const [loading,setLoading] = useState(true)
+  const [error,setError] = useState("")
+  useEffect(()=>{
+    let active=true
+    setLoading(true); setError("")
+    fetch(\`${API_URL}/integrations/biofloc/expenses\`,{headers:{Authorization:\`Bearer \${token}\`}})
+      .then(async response=>{const body=await response.json(); if(!response.ok) throw new Error(body.detail||"No fue posible consultar los gastos."); return body as BioflocExpenseResponse})
+      .then(body=>{if(active)setData(body)})
+      .catch(err=>{if(active)setError(err instanceof Error?err.message:"Error de conexión.")})
+      .finally(()=>{if(active)setLoading(false)})
+    return ()=>{active=false}
+  },[token])
+  const destinationLabel=(value:BioflocExpense["destination"])=>value==="CYCLE"?"Costo directo de ciclo":value==="TANK_PENDING"?"Estanque · pendiente":"Gasto general"
+  return <div>
+    <div className="page-heading"><div><div className="eyebrow">FINANZAS · INTEGRACIÓN BIOFLOC</div><h1>Gastos</h1><p>Consulta los gastos originales sincronizados desde Biofloc, sin duplicar registros.</p></div></div>
+    {loading?<section className="panel"><p>Consultando gastos sincronizados…</p></section>:error?<section className="panel"><div className="login-error">{error}</div></section>:data?<>
+      <div className="notice"><Activity size={17}/><span>{data.allocation_note}</span></div>
+      <section className="metric-grid">
+        <Metric title="Total de gastos" value={money.format(Number(data.totals.total))} icon={<Banknote/>} note={\`${data.totals.count} registros de Biofloc\`} tone="blue"/>
+        <Metric title="Costos directos de ciclos" value={money.format(Number(data.totals.direct_cycle))} icon={<Fish/>} note="Ya incluidos en costo del lote" tone="green"/>
+        <Metric title="Pendiente por estanque" value={money.format(Number(data.totals.tank_pending))} icon={<Package/>} note="No distribuido entre ciclos" tone="orange"/>
+        <Metric title="Gastos generales" value={money.format(Number(data.totals.general))} icon={<Wallet/>} note="Sin lote ni estanque" tone="purple"/>
+      </section>
+      <section className="panel activity-panel"><div className="panel-heading"><div><h2>Registro de gastos</h2><p>Datos de origen; solo lectura.</p></div></div>
+        {data.items.length===0?<div className="empty-state"><div className="empty-icon"><Banknote size={24}/></div><b>No hay gastos sincronizados</b><span>Ejecuta una sincronización desde Ciclos productivos. Si Biofloc no tiene gastos, esta tabla permanecerá vacía.</span></div>:
+        <div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Categoría</th><th>Proveedor</th><th>Destino</th><th style={{textAlign:"right"}}>Valor</th></tr></thead><tbody>{data.items.map(item=><tr key={item.source_id}><td>{item.date||"—"}</td><td>{item.description||"—"}</td><td>{item.category_name||"Sin categoría"}</td><td>{item.provider||"—"}</td><td>{destinationLabel(item.destination)}</td><td style={{textAlign:"right"}}>{money.format(Number(item.amount))}</td></tr>)}</tbody></table></div>}
+      </section>
+    </>:null}
   </div>
 }
 
