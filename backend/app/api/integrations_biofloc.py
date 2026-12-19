@@ -1,0 +1,839 @@
+import json
+import urllib.error
+import urllib.request
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.api.deps import AuthContext, get_auth_context
+from app.core.config import settings
+from app.db.session import get_db
+from app.models.accounting import ProductionCycleMirror
+
+router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
+
+
+def _request_json(path: str, token: str | None = None, body: dict | None = None) -> object:
+    base = (settings.biofloc_base_url or "").rstrip("/")
+    if not base:
+        raise HTTPException(status_code=503, detail="BIOFLOC_BASE_URL no está configurada.")
+    headers = {"Accept": "application/json"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{base}{path}", data=data, headers=headers, method="POST" if data else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=settings.biofloc_timeout_seconds) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:500]
+        raise HTTPException(status_code=502, detail=f"Biofloc respondió HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=502, detail=f"No fue posible consultar Biofloc: {type(exc).__name__}") from exc
+
+
+def _login() -> str:
+    email = settings.biofloc_integration_email
+    password = settings.biofloc_integration_password
+    if not email or not password:
+        raise HTTPException(status_code=503, detail="Faltan credenciales de integración de Biofloc.")
+    payload = _request_json("/api/v1/auth/login", body={"correo": email, "password": password})
+    token = payload.get("access_token") if isinstance(payload, dict) else None
+    if not token:
+        raise HTTPException(status_code=502, detail="Biofloc no devolvió un token de acceso válido.")
+    return token
+
+
+def _as_date(value):
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _number(value):
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except Exception:
+        return None
+
+
+def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str], product_units: dict[str, str]):
+    source_id = row.get("id") if row.get("id") is not None else row.get("producto_id")
+    if source_id is None:
+        return None
+    cycle_id = row.get("lote_id")
+    if cycle_id is None and entity == "movimientos_inventario":
+        ref_type = row.get("referencia_tipo")
+        ref_id = row.get("referencia_id")
+        if ref_type == "SIEMBRA":
+            cycle_id = ref_id
+        elif ref_type and ref_id is not None:
+            cycle_id = reference_cycle_by_key.get(f"{ref_type}:{ref_id}")
+    source_cycle_id = str(cycle_id) if cycle_id is not None else None
+    if source_cycle_id and source_cycle_id not in cycle_by_id:
+        source_cycle_id = None
+    tank_id = row.get("estanque_id")
+    event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
+    quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
+    amount = _number(row.get("valor") or row.get("total") or row.get("costo_total") or row.get("subtotal"))
+    unit = row.get("unidad") or row.get("unidad_medida") or row.get("unit") or product_units.get(str(row.get("producto_id")))
+    return str(source_id), source_cycle_id, str(tank_id) if tank_id is not None else None, event_date, quantity, str(unit) if unit else None, amount
+
+
+@router.get("/status", summary="Estado de la integración Biofloc")
+def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    cycles = db.scalar(select(text("count(*)")).select_from(ProductionCycleMirror).where(ProductionCycleMirror.business_id == ctx.business_id)) or 0
+    records = db.execute(text("SELECT source_entity, count(*)::int AS total FROM biofloc_source_records WHERE business_id=:business_id GROUP BY source_entity ORDER BY source_entity"), {"business_id": str(ctx.business_id)}).mappings().all()
+    latest = db.execute(text("SELECT status, started_at, finished_at, records_read, records_written, error_summary FROM integration_sync_runs WHERE business_id=:business_id AND source_system='BIOFLOC' ORDER BY started_at DESC LIMIT 1"), {"business_id": str(ctx.business_id)}).mappings().first()
+    cycle_rows = db.execute(text("""
+        SELECT c.source_cycle_id, c.source_tank_id, c.cycle_code, c.status, c.stocking_date, c.closing_date,
+               s.direct_cost, s.harvested_kg, s.sold_kg, s.cost_per_kg, s.synced_at AS cost_synced_at
+        FROM production_cycles_mirror c
+        LEFT JOIN biofloc_cycle_cost_snapshots s
+          ON s.business_id=c.business_id AND s.source_cycle_id=c.source_cycle_id
+        WHERE c.business_id=:business_id
+        ORDER BY c.stocking_date DESC NULLS LAST, c.cycle_code
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+    snapshots = db.execute(text("SELECT count(*) FROM biofloc_cycle_cost_snapshots WHERE business_id=:business_id"), {"business_id": str(ctx.business_id)}).scalar_one()
+    return {"connected_configured": bool(settings.biofloc_base_url and settings.biofloc_integration_email and settings.biofloc_integration_password), "cycles_mirrored": int(cycles), "cost_snapshots": int(snapshots), "cycles": [dict(r) for r in cycle_rows], "source_records": [dict(r) for r in records], "last_sync": dict(latest) if latest else None}
+
+
+
+@router.get("/cycles/{source_cycle_id}/production", summary="Biomasa viva y población estimada por ciclo")
+def biofloc_cycle_production(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    lot = db.execute(text("""
+        SELECT payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='lotes' AND source_id=:source_id
+    """), {"business_id":str(ctx.business_id),"source_id":source_cycle_id}).mappings().first()
+    if not lot:
+        raise HTTPException(status_code=404, detail="No existe el lote sincronizado.")
+    lot_payload = lot["payload"] if isinstance(lot["payload"],dict) else json.loads(lot["payload"])
+    seeded = int(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0)
+    biometrics = db.execute(text("""
+        SELECT source_id,event_date,payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='biometrias' AND source_cycle_id=:cycle_id
+        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz DESC NULLS LAST,source_id::bigint DESC
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().all()
+    mortalities = db.execute(text("""
+        SELECT COALESCE(SUM(quantity),0) AS total,COUNT(*)::int AS events
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().one()
+    harvest = db.execute(text("""
+        SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
+                                     NULLIF(payload->>'cantidad','')::numeric,0)),0) AS fish,
+               COALESCE(SUM(COALESCE(NULLIF(payload->>'peso_total_kg','')::numeric,0)),0) AS kg
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().one()
+    history=[]
+    for row in biometrics:
+        payload=row["payload"] if isinstance(row["payload"],dict) else json.loads(row["payload"])
+        sample_count=Decimal(str(payload.get("cantidad_muestra") or 0))
+        sample_total=Decimal(str(payload.get("peso_total_muestra_g") or 0))
+        avg=sample_total/sample_count if sample_count>0 else Decimal("0")
+        history.append({"biometry_id":row["source_id"],"date":payload.get("fecha_hora") or row["event_date"],
+                        "sample_count":sample_count,"sample_total_g":sample_total,
+                        "average_weight_g":avg,"observations":payload.get("observaciones")})
+    latest=history[0] if history else None
+    mortality_count=Decimal(str(mortalities["total"] or 0))
+    harvested_fish=Decimal(str(harvest["fish"] or 0))
+    live_population=max(Decimal("0"),Decimal(seeded)-mortality_count-harvested_fish)
+    average_weight=latest["average_weight_g"] if latest else None
+    live_biomass=(live_population*average_weight/Decimal("1000")) if average_weight is not None else None
+    direct_cost = db.execute(text("""
+        SELECT direct_cost FROM biofloc_cycle_cost_snapshots
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).scalar()
+    accumulated_cost = Decimal(str(direct_cost or 0))
+    estimated_cost_per_live_kg = (accumulated_cost/live_biomass) if live_biomass and live_biomass > 0 else None
+    return {
+        "cycle_id":source_cycle_id,"cycle_code":lot_payload.get("codigo"),
+        "stocked_fish":seeded,"mortality_count":mortality_count,
+        "harvested_fish":harvested_fish,"estimated_live_population":live_population,
+        "mortality_events":mortalities["events"],"latest_biometry":latest,
+        "biometry_history":history[:20],"estimated_live_biomass_kg":live_biomass,
+        "accumulated_direct_cost":accumulated_cost,"estimated_cost_per_live_kg":estimated_cost_per_live_kg,
+        "source_estimated_months": int(lot_payload["meses_ciclo_estimado"]) if lot_payload.get("meses_ciclo_estimado") is not None else None,
+        "biomass_status":"ESTIMATED" if latest else "NO_BIOMETRY",
+        "method_note":"Biomasa estimada = población viva (siembra - mortalidades - peces cosechados) × peso promedio de la última biometría. No sustituye un pesaje de cosecha.",
+    }
+
+@router.get("/inventory", summary="Kardex valorizado del inventario espejo de Biofloc")
+def biofloc_inventory(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        WITH catalog AS (
+            SELECT source_id AS product_id, payload->>'codigo' AS code, payload->>'nombre' AS name,
+                   COALESCE(payload->>'unidad_comercial', payload->>'unidad', unit) AS unit,
+                   NULLIF(payload->>'stock_minimo','')::numeric AS minimum_stock
+            FROM biofloc_source_records
+            WHERE business_id=:business_id AND source_entity='productos'
+        ), ledger AS (
+            SELECT payload->>'producto_id' AS product_id, unit,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN quantity ELSE 0 END) AS purchased_quantity,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN amount ELSE 0 END) AS purchased_value,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN quantity ELSE 0 END) AS consumed_quantity,
+                   SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN amount ELSE 0 END) AS consumed_value,
+                   COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id'='1') AS receipt_count,
+                   COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id'='2') AS issue_count
+            FROM biofloc_source_records
+            WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+            GROUP BY payload->>'producto_id', unit
+        )
+        SELECT COALESCE(c.product_id,l.product_id) AS product_id,c.code,c.name,COALESCE(c.unit,l.unit) AS unit,
+               COALESCE(l.purchased_quantity,0) AS purchased_quantity,COALESCE(l.purchased_value,0) AS purchased_value,
+               COALESCE(l.consumed_quantity,0) AS consumed_quantity,COALESCE(l.consumed_value,0) AS consumed_value,
+               COALESCE(l.purchased_quantity,0)-COALESCE(l.consumed_quantity,0) AS on_hand_quantity,
+               COALESCE(l.purchased_value,0)-COALESCE(l.consumed_value,0) AS on_hand_value,
+               COALESCE(l.receipt_count,0) AS receipt_count,COALESCE(l.issue_count,0) AS issue_count,c.minimum_stock
+        FROM catalog c FULL OUTER JOIN ledger l ON l.product_id=c.product_id
+        ORDER BY c.name NULLS LAST,COALESCE(c.product_id,l.product_id)
+    """), {"business_id":str(ctx.business_id)}).mappings().all()
+    totals = db.execute(text("""
+        SELECT COALESCE(SUM(CASE WHEN payload->>'tipo_movimiento_id'='1' THEN amount ELSE 0 END),0) AS purchases,
+               COALESCE(SUM(CASE WHEN payload->>'tipo_movimiento_id'='2' THEN amount ELSE 0 END),0) AS consumption
+        FROM biofloc_source_records WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+    """), {"business_id":str(ctx.business_id)}).mappings().one()
+    return {"valuation_basis":"Costos registrados por Biofloc; provisional", "method":"SOURCE_MOVEMENT_COST",
+            "items":[dict(row) for row in rows],
+            "totals":{"purchased_value":totals["purchases"],"consumed_value":totals["consumption"],
+                      "on_hand_value":totals["purchases"]-totals["consumption"]}}
+
+
+
+
+
+@router.get("/cycles/{source_cycle_id}/history", summary="Evolución histórica de biomasa, alimentación y costos")
+def biofloc_cycle_history(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    params = {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}
+    biometric_rows = db.execute(text("""
+        SELECT source_id, payload->>'fecha_hora' AS measured_at,
+               NULLIF(payload->>'cantidad_muestra','')::numeric AS sample_count,
+               NULLIF(payload->>'peso_total_muestra_g','')::numeric AS sample_total_g
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='biometrias'
+          AND source_cycle_id=:cycle_id
+        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz, source_id::bigint
+    """), params).mappings().all()
+    feed_rows = db.execute(text("""
+        SELECT a.event_date, a.payload->>'fecha_hora' AS occurred_at,
+               COALESCE(NULLIF(a.payload->>'cantidad','')::numeric,a.quantity,0) AS quantity,
+               COALESCE((
+                   SELECT SUM(m.amount) FROM biofloc_source_records m
+                   WHERE m.business_id=a.business_id
+                     AND m.source_entity='movimientos_inventario'
+                     AND m.payload->>'referencia_tipo'='ALIMENTACION'
+                     AND m.payload->>'referencia_id'=a.source_id
+                     AND m.payload->>'tipo_movimiento_id'='2'
+               ),0) AS amount
+        FROM biofloc_source_records a
+        WHERE a.business_id=:business_id AND a.source_entity='alimentaciones'
+          AND a.source_cycle_id=:cycle_id
+        ORDER BY a.event_date, a.source_id::bigint
+    """), params).mappings().all()
+    biofloc_issue_rows = db.execute(text("""
+        SELECT event_date, payload->>'fecha_hora' AS occurred_at,
+               COALESCE(quantity,0) AS quantity, COALESCE(amount,0) AS amount,
+               payload->>'referencia_tipo' AS reference_type
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+          AND payload->>'tipo_movimiento_id'='2' AND source_cycle_id=:cycle_id
+          AND payload->>'referencia_tipo' IN ('ACONDICIONAMIENTO_BIOFLOC','APLICACION_BIOFLOC')
+        ORDER BY event_date, source_id::bigint
+    """), params).mappings().all()
+    biometric_history = []
+    for row in biometric_rows:
+        count = Decimal(str(row["sample_count"] or 0))
+        total = Decimal(str(row["sample_total_g"] or 0))
+        avg = total / count if count > 0 else None
+        biometric_history.append({
+            "id": row["source_id"], "measured_at": row["measured_at"],
+            "sample_count": count, "sample_total_g": total,
+            "average_weight_g": avg,
+        })
+    previous_valid_weight = None
+    for item in biometric_history:
+        current_weight = item["average_weight_g"]
+        item["quality_flag"] = None
+        if current_weight is not None and previous_valid_weight is not None and current_weight < previous_valid_weight * Decimal("0.20"):
+            item["quality_flag"] = "POSIBLE_ERROR_DE_DIGITACION"
+        if current_weight is not None:
+            if previous_valid_weight is None or current_weight >= previous_valid_weight * Decimal("0.20"):
+                previous_valid_weight = current_weight
+    daily = {}
+    for row in feed_rows:
+        day = str(row["event_date"])
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
+        item["feed_kg"] += Decimal(str(row["quantity"] or 0))
+        item["feed_cost"] += Decimal(str(row["amount"] or 0))
+        item["feeding_events"] += 1
+    for row in biofloc_issue_rows:
+        day = str(row["event_date"])
+        item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
+        item["biofloc_input_cost"] += Decimal(str(row["amount"] or 0))
+    daily_series = sorted(daily.values(), key=lambda x:x["date"])
+    feed_dates = sorted({row["event_date"] for row in feed_rows if row["event_date"] is not None})
+    feed_days = len(feed_dates)
+    feed_date_span = (feed_dates[-1] - feed_dates[0]).days + 1 if len(feed_dates) >= 2 else feed_days
+    cumulative_feed_cost = Decimal("0")
+    cumulative_biofloc_cost = Decimal("0")
+    for item in daily_series:
+        cumulative_feed_cost += item["feed_cost"]
+        cumulative_biofloc_cost += item["biofloc_input_cost"]
+        item["cumulative_feed_cost"] = cumulative_feed_cost
+        item["cumulative_biofloc_input_cost"] = cumulative_biofloc_cost
+    lot_row = db.execute(text("""
+        SELECT payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='lotes' AND source_id=:cycle_id
+    """), params).mappings().first()
+    lot_payload = lot_row["payload"] if lot_row and isinstance(lot_row["payload"],dict) else (json.loads(lot_row["payload"]) if lot_row else {})
+    stocked = Decimal(str(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0))
+    stocking_date = _as_date(lot_payload.get("fecha_siembra"))
+    weekly_reference = [14,20,28,34,34,37,41,45,53,60,73,75,77,79,80,82,84,85,87,88]
+    base_stock = Decimal("2570")
+    scale = stocked/base_stock if base_stock > 0 else Decimal("0")
+    actual_weekly = {}
+    for row in feed_rows:
+        if row["event_date"] is None or stocking_date is None:
+            continue
+        week = max(1, ((row["event_date"] - stocking_date).days // 7) + 1)
+        actual_weekly[week] = actual_weekly.get(week, Decimal("0")) + Decimal(str(row["quantity"] or 0))
+    latest_feed_date = max((r["event_date"] for r in feed_rows if r["event_date"] is not None), default=None)
+    elapsed_weeks = min(20, max(actual_weekly.keys(), default=0))
+    initial_weight_g = Decimal(str(lot_payload.get("peso_inicial_promedio_g") or 0))
+    initial_biomass_kg = stocked * initial_weight_g / Decimal("1000")
+    valid_biometrics = []
+    prior_weight = None
+    for item in biometric_history:
+        weight = item["average_weight_g"]
+        if weight is None:
+            continue
+        if prior_weight is not None and weight < prior_weight * Decimal("0.20"):
+            continue
+        valid_biometrics.append(item)
+        prior_weight = weight
+    latest_valid = valid_biometrics[-1] if valid_biometrics else None
+    latest_valid_weight = latest_valid["average_weight_g"] if latest_valid else None
+    mortality_rows = db.execute(text("""
+        SELECT source_id, event_date, quantity, payload->>'fecha_hora' AS occurred_at
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
+        ORDER BY event_date, source_id::bigint
+    """), params).mappings().all()
+    mortality_total = sum((Decimal(str(row["quantity"] or 0)) for row in mortality_rows), Decimal("0"))
+    harvest_totals = db.execute(text("""
+        SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
+                                     NULLIF(payload->>'cantidad','')::numeric,0)),0) AS fish,
+               COALESCE(SUM(NULLIF(payload->>'peso_total_kg','')::numeric),0) AS biomass_kg
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
+    """), params).mappings().one()
+    harvested_fish = Decimal(str(harvest_totals["fish"] or 0))
+    harvested_biomass_kg = Decimal(str(harvest_totals["biomass_kg"] or 0))
+    current_population = max(Decimal("0"), stocked - mortality_total - harvested_fish)
+    current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
+    mortality_biomass_estimated_kg = Decimal("0")
+    mortality_estimates = []
+    for mortality in mortality_rows:
+        mortality_date = _as_date(mortality["occurred_at"] or mortality["event_date"])
+        candidates = []
+        for biometric in valid_biometrics:
+            biometric_date = _as_date(biometric.get("measured_at"))
+            if mortality_date and biometric_date:
+                candidates.append((abs((biometric_date - mortality_date).days), biometric_date > mortality_date,
+                                   biometric_date, biometric))
+        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else None
+        reference_weight = nearest["average_weight_g"] if nearest else None
+        estimated_kg = (Decimal(str(mortality["quantity"] or 0)) * reference_weight / Decimal("1000")
+                        if reference_weight is not None else None)
+        if estimated_kg is not None:
+            mortality_biomass_estimated_kg += estimated_kg
+        mortality_estimates.append({
+            "mortality_id": mortality["source_id"],
+            "date": mortality_date.isoformat() if mortality_date else None,
+            "fish_count": Decimal(str(mortality["quantity"] or 0)),
+            "reference_biometry_date": _as_date(nearest.get("measured_at")).isoformat() if nearest and nearest.get("measured_at") else None,
+            "reference_average_weight_g": reference_weight,
+            "estimated_biomass_removed_kg": estimated_kg,
+            "estimate_timing": ("POSTERIOR" if nearest and _as_date(nearest.get("measured_at")) > mortality_date else "ANTERIOR_OR_SAME") if nearest and mortality_date else "UNKNOWN",
+        })
+    feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
+    biomass_gain_kg = (current_biomass_kg + mortality_biomass_estimated_kg + harvested_biomass_kg - initial_biomass_kg
+                       if current_biomass_kg is not None else None)
+    apparent_fca = feed_total_kg / biomass_gain_kg if biomass_gain_kg and biomass_gain_kg > 0 else None
+    latest_biometry_date = _as_date(latest_valid["measured_at"]) if latest_valid and latest_valid.get("measured_at") else None
+    elapsed_days = (latest_biometry_date - stocking_date).days if latest_biometry_date and stocking_date else None
+    average_daily_gain_g = ((latest_valid_weight - initial_weight_g) / Decimal(str(elapsed_days))) if latest_valid_weight is not None and elapsed_days and elapsed_days > 0 else None
+    weekly_comparison = []
+    actual_cumulative = Decimal("0")
+    planned_cumulative = Decimal("0")
+    for week, base_kg in enumerate(weekly_reference, start=1):
+        planned = Decimal(str(base_kg))*scale
+        actual = actual_weekly.get(week, Decimal("0"))
+        actual_cumulative += actual
+        planned_cumulative += planned
+        if week <= elapsed_weeks:
+            weekly_comparison.append({
+                "week": week, "planned_feed_kg": planned,
+                "actual_feed_kg": actual,
+                "weekly_variance_kg": actual-planned,
+                "planned_cumulative_kg": planned_cumulative,
+                "actual_cumulative_kg": actual_cumulative,
+                "protein_percent": 45 if week <= 4 else (32 if week <= 10 else 28),
+            })
+    return {
+        "cycle_id": source_cycle_id,
+        "biometry_history": biometric_history,
+        "feeding_plan_comparison": {
+            "basis": "Programa de referencia de 20 semanas escalado proporcionalmente a peces sembrados; requiere validación técnica de ración y biomasa.",
+            "stocked_fish": stocked,
+            "reference_stocked_fish": base_stock,
+            "scale_factor": scale,
+            "elapsed_weeks_with_feed": elapsed_weeks,
+            "latest_feed_date": latest_feed_date.isoformat() if latest_feed_date else None,
+            "planned_total_20_weeks_kg": sum((Decimal(str(x))*scale for x in weekly_reference),Decimal("0")),
+            "weekly": weekly_comparison,
+        },
+        "production_efficiency_diagnostics": {
+            "initial_biomass_kg": initial_biomass_kg,
+            "latest_valid_average_weight_g": latest_valid_weight,
+            "estimated_live_population": current_population,
+            "harvested_fish": harvested_fish,
+            "harvested_biomass_kg": harvested_biomass_kg,
+            "estimated_live_biomass_kg": current_biomass_kg,
+            "feed_consumed_kg": feed_total_kg,
+            "estimated_mortality_biomass_removed_kg": mortality_biomass_estimated_kg,
+            "mortality_biomass_estimates": mortality_estimates,
+            "estimated_biomass_gain_kg": biomass_gain_kg,
+            "apparent_fca": apparent_fca,
+            "average_daily_gain_g": average_daily_gain_g,
+            "elapsed_days_since_stocking": elapsed_days,
+            "interpretation": "FCA aparente ajustada con biomasa de mortalidad estimada mediante la biometría temporalmente más cercana. Las estimaciones basadas en biometrías posteriores son retrospectivas; no equivalen a pesajes reales. No es FCA técnica definitiva y requiere validar alimentación, biomasa de cosecha y alimento de mantenimiento.",
+        },
+        "daily_operational_history": daily_series,
+        "totals": {
+            "biometry_records": len(biometric_history),
+            "feeding_events": len(feed_rows),
+            "feed_quantity_kg": sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0")),
+            "feed_cost": sum((Decimal(str(x["amount"] or 0)) for x in feed_rows),Decimal("0")),
+            "feed_days_with_records": feed_days,
+            "feed_date_span_days": feed_date_span,
+            "days_without_feed_record": max(0, feed_date_span - feed_days),
+            "biofloc_input_cost": sum((Decimal(str(x["amount"] or 0)) for x in biofloc_issue_rows),Decimal("0")),
+        },
+        "data_quality": {
+            "biometry_records_same_day": len(biometric_history) - len(set(str(x["measured_at"])[:10] for x in biometric_history if x["measured_at"])),
+            "note": "Se conservan todas las mediciones originales; registros repetidos o atípicos deben revisarse antes de calcular tendencias agregadas.",
+        },
+    }
+
+@router.get("/cycles/{source_cycle_id}/cost-trace", summary="Trazabilidad y conciliación de costos por ciclo")
+def biofloc_cycle_cost_trace(
+    source_cycle_id: str,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    snapshot = db.execute(text("""
+        SELECT cycle_code,direct_cost,fingerling_cost,feed_cost,biofloc_input_cost,
+               other_direct_cost,tank_cost_unallocated,harvested_kg,sold_kg,cost_per_kg,
+               source_payload
+        FROM biofloc_cycle_cost_snapshots
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
+    if not snapshot:
+        raise HTTPException(status_code=404, detail="No existe resumen de costos para este ciclo.")
+    movements = db.execute(text("""
+        SELECT m.payload->>'referencia_tipo' AS reference_type,
+               p.payload->>'nombre' AS product_name, m.unit,
+               COUNT(*)::int AS movement_count,
+               COALESCE(SUM(m.quantity),0) AS quantity,
+               COALESCE(SUM(m.amount),0) AS source_cost
+        FROM biofloc_source_records m
+        LEFT JOIN biofloc_source_records p
+          ON p.business_id=m.business_id AND p.source_entity='productos'
+         AND p.source_id=m.payload->>'producto_id'
+        WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+          AND m.payload->>'tipo_movimiento_id'='2'
+          AND m.source_cycle_id=:cycle_id
+        GROUP BY 1,2,3 ORDER BY 1,2
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().all()
+    totals = db.execute(text("""
+        SELECT COUNT(*) FILTER (WHERE source_cycle_id=:cycle_id)::int AS movements,
+               COUNT(*) FILTER (WHERE source_cycle_id IS NULL)::int AS unlinked_global,
+               COALESCE(SUM(amount) FILTER (WHERE source_cycle_id=:cycle_id),0) AS movement_cost
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+          AND payload->>'tipo_movimiento_id'='2'
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().one()
+    by_type = {}
+    for row in movements:
+        key = row["reference_type"] or "SIN_CLASIFICAR"
+        by_type[key] = by_type.get(key, Decimal("0")) + Decimal(str(row["source_cost"] or 0))
+    fingerlings = by_type.get("SIEMBRA", Decimal("0"))
+    feed = by_type.get("ALIMENTACION", Decimal("0"))
+    biofloc_inputs = by_type.get("ACONDICIONAMIENTO_BIOFLOC", Decimal("0")) + by_type.get("APLICACION_BIOFLOC", Decimal("0"))
+    traced_cost = sum((Decimal(str(row["source_cost"] or 0)) for row in movements), Decimal("0"))
+    reported = Decimal(str(snapshot["direct_cost"] or 0))
+    return {
+        "cycle_code": snapshot["cycle_code"],
+        "source_cycle_id": source_cycle_id,
+        "cost_components": {
+            "fingerling_cost": fingerlings,
+            "feed_cost": feed,
+            "biofloc_input_cost": biofloc_inputs,
+            "other_direct_cost": Decimal(str(snapshot["other_direct_cost"] or 0)),
+            "tank_cost_unallocated": Decimal(str(snapshot["tank_cost_unallocated"] or 0)),
+        },
+        "movement_detail": [dict(row) for row in movements],
+        "reconciliation": {
+            "source_snapshot_direct_cost": reported,
+            "traced_inventory_issue_cost": traced_cost,
+            "difference": traced_cost - reported,
+            "all_issue_movements": totals["movements"],
+            "unlinked_issue_movements_global": totals["unlinked_global"],
+            "cycle_trace_complete": totals["unlinked_global"] == 0 and traced_cost == reported,
+        },
+        "harvested_kg": snapshot["harvested_kg"],
+        "sold_kg": snapshot["sold_kg"],
+        "cost_per_kg": snapshot["cost_per_kg"],
+        "note": "Trazabilidad basada en salidas de inventario; compras permanecen como inventario hasta su consumo. Sin asientos automáticos.",
+    }
+
+@router.get("/inventory/valuation", summary="Valorización de inventario por promedio ponderado móvil")
+def biofloc_inventory_valuation(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(text("""
+        SELECT m.source_id, m.payload->>'producto_id' AS product_id,
+               p.payload->>'codigo' AS product_code, p.payload->>'nombre' AS product_name,
+               COALESCE(p.payload->>'unidad_comercial', p.payload->>'unidad', p.unit) AS product_unit,
+               m.event_date, m.payload->>'fecha_hora' AS source_timestamp,
+               m.payload->>'tipo_movimiento_id' AS movement_type_id,
+               m.payload->>'referencia_tipo' AS reference_type,
+               m.payload->>'referencia_id' AS reference_id,
+               m.quantity, m.unit, m.amount AS source_amount,
+               NULLIF(m.payload->>'costo_unitario','')::numeric AS source_unit_cost
+        FROM biofloc_source_records m
+        LEFT JOIN biofloc_source_records p
+          ON p.business_id=m.business_id AND p.source_entity='productos'
+         AND p.source_id=m.payload->>'producto_id'
+        WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+        ORDER BY COALESCE(NULLIF(m.payload->>'fecha_hora','')::timestamptz, m.event_date::timestamp AT TIME ZONE 'UTC'), m.source_id::bigint
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+
+    states = {}
+    history = []
+    issues = []
+    for row in rows:
+        pid_value = row["product_id"]
+        movement_id = str(row["source_id"])
+        movement_type = str(row["movement_type_id"] or "")
+        qty_value = row["quantity"]
+        amount_value = row["source_amount"]
+        unit = str(row["unit"]).strip() if row["unit"] else ""
+        if not pid_value or not str(pid_value).strip():
+            issues.append({"movement_id": movement_id, "reason": "Movimiento sin producto asociado."})
+            continue
+        pid = str(pid_value)
+        if not unit:
+            issues.append({"movement_id": movement_id, "reason": "Movimiento sin unidad de medida."})
+            continue
+        if qty_value is None or Decimal(str(qty_value)) <= 0:
+            issues.append({"movement_id": movement_id, "reason": "Cantidad ausente, cero o negativa."})
+            continue
+        qty = Decimal(str(qty_value))
+        if amount_value is None or Decimal(str(amount_value)) < 0:
+            issues.append({"movement_id": movement_id, "reason": "Costo de origen ausente o negativo."})
+            continue
+        source_amount = Decimal(str(amount_value))
+        if source_amount == 0:
+            issues.append({"movement_id": movement_id, "reason": "Costo de origen igual a cero; requiere revisión."})
+            continue
+        if movement_type not in {"1", "2"}:
+            issues.append({"movement_id": movement_id, "reason": "Tipo de movimiento no soportado."})
+            continue
+        if not row["product_name"]:
+            issues.append({"movement_id": movement_id, "reason": "Movimiento asociado a un producto que no existe en el catálogo sincronizado."})
+            continue
+        product_unit = str(row["product_unit"]).strip() if row["product_unit"] else ""
+        if not product_unit:
+            issues.append({"movement_id": movement_id, "reason": "El producto del catálogo no tiene unidad de medida."})
+            continue
+        if unit != product_unit:
+            issues.append({"movement_id": movement_id, "reason": "La unidad del movimiento no coincide con la unidad del producto en el catálogo."})
+            continue
+        state = states.setdefault(pid, {
+            "product_id": pid, "code": row["product_code"], "name": row["product_name"],
+            "unit": unit, "quantity": Decimal("0"), "value": Decimal("0"),
+            "purchased_quantity": Decimal("0"), "purchased_value": Decimal("0"),
+            "issued_quantity": Decimal("0"), "issued_value": Decimal("0"),
+        })
+        if state["unit"] != unit:
+            issues.append({"movement_id": movement_id, "reason": "La unidad del movimiento no coincide con la unidad del producto."})
+            continue
+        if movement_type == "1":
+            state["quantity"] += qty
+            state["value"] += source_amount
+            state["purchased_quantity"] += qty
+            state["purchased_value"] += source_amount
+            average = state["value"] / state["quantity"]
+            calculated_amount = source_amount
+        else:
+            if qty > state["quantity"]:
+                issues.append({"movement_id": movement_id, "reason": "Salida superior a la existencia disponible."})
+                continue
+            average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+            calculated_amount = average * qty
+            state["quantity"] -= qty
+            state["value"] -= calculated_amount
+            state["issued_quantity"] += qty
+            state["issued_value"] += calculated_amount
+        history.append({
+            "source_id": movement_id, "product_id": pid, "product_name": state["name"],
+            "event_date": row["event_date"].isoformat() if row["event_date"] else None,
+            "movement_type": "ENTRADA" if movement_type == "1" else "SALIDA",
+            "reference_type": row["reference_type"], "reference_id": row["reference_id"],
+            "quantity": qty, "unit": state["unit"], "average_unit_cost": average,
+            "calculated_amount": calculated_amount, "source_amount": source_amount,
+            "cost_difference": calculated_amount - source_amount,
+            "balance_quantity": state["quantity"], "balance_value": state["value"],
+        })
+    items = []
+    for state in states.values():
+        avg = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+        items.append({**state, "average_unit_cost": avg})
+    history.sort(key=lambda x: (x["event_date"] or "", int(x["source_id"])), reverse=True)
+    return {
+        "method": "MOVING_WEIGHTED_AVERAGE",
+        "status": "VALID" if not issues else "REQUIRES_REVIEW",
+        "items": items, "recent_movements": history[:100], "issues": issues,
+        "totals": {
+            "purchased_value": sum((s["purchased_value"] for s in states.values()), Decimal("0")),
+            "consumed_value": sum((s["issued_value"] for s in states.values()), Decimal("0")),
+            "on_hand_value": sum((s["value"] for s in states.values()), Decimal("0")),
+        },
+        "note": "Cálculo informativo por promedio ponderado móvil sobre movimientos importados; no genera asientos ni modifica Biofloc. VALID solo indica que los movimientos procesados superaron las validaciones de integridad, no una auditoría contable externa.",
+    }
+
+
+@router.get("/inventory/kardex", summary="Kardex detallado de movimientos de inventario")
+def biofloc_inventory_kardex(
+    product_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    params = {"business_id": str(ctx.business_id), "limit": limit}
+    product_filter = ""
+    if product_id:
+        product_filter = "AND m.payload->>'producto_id'=:product_id"
+        params["product_id"] = product_id
+    rows = db.execute(text(f"""
+        WITH movements AS (
+            SELECT m.source_id, m.payload->>'producto_id' AS product_id,
+                   p.payload->>'codigo' AS product_code, p.payload->>'nombre' AS product_name,
+                   m.event_date, m.payload->>'fecha_hora' AS source_timestamp,
+                   m.payload->>'tipo_movimiento_id' AS movement_type_id,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN 'ENTRADA'
+                        WHEN '2' THEN 'SALIDA' ELSE 'NO_CLASIFICADO' END AS movement_type,
+                   m.payload->>'referencia_tipo' AS reference_type,
+                   m.payload->>'referencia_id' AS reference_id,
+                   m.source_cycle_id, m.quantity, m.unit,
+                   NULLIF(m.payload->>'costo_unitario','')::numeric AS unit_cost,
+                   m.amount AS total_cost,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN COALESCE(m.quantity,0)
+                        WHEN '2' THEN -COALESCE(m.quantity,0) ELSE 0 END AS signed_quantity,
+                   CASE m.payload->>'tipo_movimiento_id' WHEN '1' THEN COALESCE(m.amount,0)
+                        WHEN '2' THEN -COALESCE(m.amount,0) ELSE 0 END AS signed_value
+            FROM biofloc_source_records m
+            LEFT JOIN biofloc_source_records p
+              ON p.business_id=m.business_id AND p.source_entity='productos'
+             AND p.source_id=m.payload->>'producto_id'
+            WHERE m.business_id=:business_id AND m.source_entity='movimientos_inventario'
+              {product_filter}
+        ), balances AS (
+            SELECT *, SUM(signed_quantity) OVER (PARTITION BY product_id ORDER BY event_date, source_id::bigint
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_quantity,
+                   SUM(signed_value) OVER (PARTITION BY product_id ORDER BY event_date, source_id
+                     ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_value
+            FROM movements
+        )
+        SELECT * FROM balances ORDER BY event_date DESC NULLS LAST, source_id DESC LIMIT :limit
+    """), params).mappings().all()
+    checks = db.execute(text("""
+        SELECT COUNT(*)::int AS movement_count,
+               COUNT(*) FILTER (WHERE payload->>'tipo_movimiento_id' NOT IN ('1','2'))::int AS unknown_types,
+               COUNT(*) FILTER (WHERE source_cycle_id IS NULL
+                    AND COALESCE(payload->>'referencia_tipo','')<>'DETALLE_COMPRA')::int AS unlinked_non_purchase,
+               COUNT(*) FILTER (WHERE payload->>'referencia_tipo'='DETALLE_COMPRA')::int AS purchase_receipts
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+    """), {"business_id": str(ctx.business_id)}).mappings().one()
+    return {"items": [dict(row) for row in rows], "checks": dict(checks),
+            "limit": limit, "product_id": product_id,
+            "valuation_note": "Saldos acumulados al costo registrado por Biofloc; no constituyen todavía una valoración por promedio ponderado móvil."}
+
+
+@router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
+def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    run_id = db.execute(text("""
+        INSERT INTO integration_sync_runs(business_id,source_system,sync_type,status)
+        VALUES (:business_id,'BIOFLOC','FULL_READ_ONLY','RUNNING') RETURNING id
+    """), {"business_id": str(ctx.business_id)}).scalar_one()
+    db.commit()
+    read_count = 0
+    write_count = 0
+    try:
+        token = _login()
+        lots = _request_json("/api/v1/lotes/", token=token)
+        if not isinstance(lots, list):
+            raise HTTPException(status_code=502, detail="El listado de lotes de Biofloc no tiene el formato esperado.")
+
+        cycle_by_id: dict[str, str] = {}
+        for lot in lots:
+            source_id = str(lot["id"])
+            mirror_id = uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}")
+            cycle_by_id[source_id] = str(mirror_id)
+            status_value = lot.get("estado", {})
+            status_name = status_value.get("nombre", "UNKNOWN") if isinstance(status_value, dict) else str(status_value or "UNKNOWN")
+            cycle = db.scalar(select(ProductionCycleMirror).where(
+                ProductionCycleMirror.business_id == ctx.business_id,
+                ProductionCycleMirror.source_cycle_id == source_id,
+            ))
+            if cycle is None:
+                cycle = ProductionCycleMirror(id=mirror_id, business_id=ctx.business_id, source_cycle_id=source_id,
+                    source_tank_id=str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None,
+                    cycle_code=str(lot.get("codigo") or source_id), status=status_name,
+                    stocking_date=_as_date(lot.get("fecha_siembra")), closing_date=_as_date(lot.get("fecha_cierre")))
+                db.add(cycle)
+            else:
+                cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
+                cycle.cycle_code = str(lot.get("codigo") or source_id)
+                cycle.status = status_name
+                cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
+                cycle.closing_date = _as_date(lot.get("fecha_cierre"))
+                cycle.synced_at = datetime.now(timezone.utc)
+            read_count += 1
+        db.flush()
+
+        conditioning_rows = []
+        for lot in lots:
+            conditioning_rows.extend(_request_json(
+                f"/api/v1/acondicionamientos-biofloc-estanque/lote/{lot['id']}", token=token
+            ) or [])
+        product_stock = _request_json("/api/v1/productos/stock", token=token)
+        if not isinstance(product_stock, list):
+            raise HTTPException(status_code=502, detail="El catálogo de unidades de Biofloc no tiene el formato esperado.")
+        product_units = {str(product["producto_id"]): str(product.get("unidad_comercial") or product.get("unidad"))
+                         for product in product_stock if product.get("producto_id") is not None and (product.get("unidad_comercial") or product.get("unidad"))}
+        entities = {
+            "productos": product_stock,
+            "lotes": lots,
+            "biometrias": _request_json("/api/v1/biometrias/", token=token),
+            "mortalidades": _request_json("/api/v1/mortalidades/", token=token),
+            "compras": _request_json("/api/v1/compras/", token=token),
+            "aplicaciones_biofloc": _request_json("/api/v1/aplicaciones-biofloc/", token=token),
+            "alimentaciones": _request_json("/api/v1/alimentaciones/", token=token),
+            "acondicionamientos_biofloc": conditioning_rows,
+            "movimientos_inventario": _request_json("/api/v1/movimientos-inventario/", token=token),
+            "gastos": _request_json("/api/v1/gastos/", token=token),
+            "cosechas": _request_json("/api/v1/cosechas/", token=token),
+            "ventas": _request_json("/api/v1/ventas/", token=token),
+        }
+        reference_cycle_by_key = {}
+        for entity_name, ref_type in (("aplicaciones_biofloc", "APLICACION_BIOFLOC"),
+                                      ("alimentaciones", "ALIMENTACION"),
+                                      ("acondicionamientos_biofloc", "ACONDICIONAMIENTO_BIOFLOC")):
+            for source_row in entities[entity_name]:
+                if source_row.get("id") is not None and source_row.get("lote_id") is not None:
+                    reference_cycle_by_key[f"{ref_type}:{source_row['id']}"] = str(source_row["lote_id"])
+        for entity, rows in entities.items():
+            if not isinstance(rows, list):
+                raise HTTPException(status_code=502, detail=f"El recurso {entity} no devolvió una lista.")
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key, product_units)
+                if vals is None:
+                    continue
+                source_id, source_cycle_id, tank_id, event_date, quantity, unit, amount = vals
+                db.execute(text("""
+                    INSERT INTO biofloc_source_records
+                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,unit,amount,payload,synced_at)
+                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:unit,:amount,CAST(:payload AS jsonb),now())
+                    ON CONFLICT (business_id,source_entity,source_id) DO UPDATE SET
+                      source_cycle_id=EXCLUDED.source_cycle_id, source_tank_id=EXCLUDED.source_tank_id,
+                      event_date=EXCLUDED.event_date, quantity=EXCLUDED.quantity, unit=EXCLUDED.unit, amount=EXCLUDED.amount,
+                      payload=EXCLUDED.payload, synced_at=now()
+                """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,
+                    "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
+                    "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
+                read_count += 1
+                write_count += 1
+
+        for lot in lots:
+            source_id = str(lot["id"])
+            cost = _request_json(f"/api/v1/lotes/{source_id}/costos", token=token)
+            if not isinstance(cost, dict):
+                continue
+            db.execute(text("""
+                INSERT INTO biofloc_cycle_cost_snapshots
+                (business_id,source_cycle_id,cycle_code,direct_cost,fingerling_cost,feed_cost,biofloc_input_cost,
+                 other_direct_cost,tank_cost_unallocated,harvested_kg,sold_kg,cost_per_kg,estimated_cost_of_sales,source_payload,synced_at)
+                VALUES (:business_id,:source_id,:code,:direct,:fingerlings,:feed,:biofloc,:other,:tank,:harvested,:sold,:perkg,:sales,
+                        CAST(:payload AS jsonb),now())
+                ON CONFLICT (business_id,source_cycle_id) DO UPDATE SET
+                 cycle_code=EXCLUDED.cycle_code,direct_cost=EXCLUDED.direct_cost,fingerling_cost=EXCLUDED.fingerling_cost,
+                 feed_cost=EXCLUDED.feed_cost,biofloc_input_cost=EXCLUDED.biofloc_input_cost,other_direct_cost=EXCLUDED.other_direct_cost,
+                 tank_cost_unallocated=EXCLUDED.tank_cost_unallocated,harvested_kg=EXCLUDED.harvested_kg,sold_kg=EXCLUDED.sold_kg,
+                 cost_per_kg=EXCLUDED.cost_per_kg,estimated_cost_of_sales=EXCLUDED.estimated_cost_of_sales,
+                 source_payload=EXCLUDED.source_payload,synced_at=now()
+            """), {"business_id":str(ctx.business_id),"source_id":source_id,"code":str(lot.get("codigo") or source_id),
+                "direct":_number(cost.get("costo_directo_lote")) or 0,"fingerlings":_number(cost.get("alevinos")) or 0,
+                "feed":_number(cost.get("alimento")) or 0,"biofloc":_number(cost.get("biofloc_insumos")) or 0,
+                "other":max(Decimal("0"), (_number(cost.get("otros_costos_directos")) or Decimal("0")) - (_number(cost.get("biofloc_insumos")) or Decimal("0"))),"tank":_number(cost.get("costos_estanque_no_asignados")) or 0,
+                "harvested":_number(cost.get("kg_cosechados")) or 0,"sold":_number(cost.get("kg_vendidos")) or 0,
+                "perkg":_number(cost.get("costo_por_kg")),"sales":_number(cost.get("costo_ventas_estimado")) or 0,
+                "payload":json.dumps(cost,default=str)})
+            write_count += 1
+
+        db.execute(text("""
+            UPDATE integration_sync_runs SET status='SUCCEEDED',finished_at=now(),
+              records_read=:read_count,records_written=:write_count
+            WHERE id=:run_id
+        """), {"read_count":read_count,"write_count":write_count,"run_id":str(run_id)})
+        db.commit()
+        return {"status":"SUCCEEDED","cycles_synced":len(lots),"records_read":read_count,
+                "records_written":write_count,"message":"Datos operativos importados en modo espejo; no se generaron asientos contables."}
+    except Exception as exc:
+        db.rollback()
+        db.execute(text("""
+            UPDATE integration_sync_runs SET status='FAILED',finished_at=now(),
+              records_read=:read_count,records_written=:write_count,error_summary=:error
+            WHERE id=:run_id
+        """), {"read_count":read_count,"write_count":write_count,"error":str(exc)[:1000],"run_id":str(run_id)})
+        db.commit()
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=502, detail=f"Falló la sincronización Biofloc: {type(exc).__name__}") from exc

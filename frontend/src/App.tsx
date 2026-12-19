@@ -1,7 +1,324 @@
-import { useState } from 'react'
-import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, LayoutDashboard, Menu, Package, Settings, ShieldCheck, Wallet } from 'lucide-react'
-type NavItem={label:string;icon:typeof LayoutDashboard}
-const sections:{title:string;items:NavItem[]}[]=[{title:'GENERAL',items:[{label:'Panel principal',icon:LayoutDashboard},{label:'Ciclos productivos',icon:Fish}]},{title:'FINANZAS',items:[{label:'Caja y bancos',icon:Wallet},{label:'Movimientos',icon:ArrowLeftRight},{label:'Cuentas por cobrar',icon:ArrowDownLeft},{label:'Cuentas por pagar',icon:ArrowUpRight},{label:'Costos de producción',icon:Package}]},{title:'CONTABILIDAD',items:[{label:'Comprobantes',icon:BookOpen},{label:'Informes financieros',icon:ChartNoAxesCombined}]}]
-const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0})
-export default function App(){const[active,setActive]=useState('Panel principal');const[menuOpen,setMenuOpen]=useState(false);const[period,setPeriod]=useState('Este mes');return <div className="shell"><aside className={`sidebar ${menuOpen?'open':''}`}><div className="brand"><div className="brand-mark"><Fish size={23}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div><div className="business-switch"><div className="business-avatar">AC</div><div><b>Mi empresa</b><small>Cuenta principal</small></div><ChevronDown size={16}/></div><nav>{sections.map(section=><div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item=><button key={item.label} className={`nav-link ${active===item.label?'selected':''}`} onClick={()=>{setActive(item.label);setMenuOpen(false)}}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav><div className="sidebar-bottom"><button className="nav-link"><Settings size={18}/>Configuración</button><button className="nav-link"><CircleHelp size={18}/>Ayuda</button><div className="profile"><div className="profile-avatar">AC</div><div><b>Administrador</b><small>Propietario</small></div><ChevronDown size={16}/></div></div></aside><main className="main"><header className="topbar"><button className="mobile-menu" onClick={()=>setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Entorno privado</span><div className="top-avatar">AC</div></div></header><div className="content"><div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e=>setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div><div className="notice"><Activity size={17}/><span><b>Base inicial:</b> los indicadores se conectarán a datos reales; no se muestran resultados inventados.</span></div><section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section><div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Flujo de dinero</h2><p>Ingresos y egresos por periodo</p></div><span className="muted-tag">{period}</span></div><div className="empty-chart"><div className="chart-lines"><i/><i/><i/><i/></div><div className="chart-empty-content"><div className="chart-icon"><ChartNoAxesCombined size={23}/></div><b>Tu flujo financiero aparecerá aquí</b><span>Cuando registres movimientos, verás su evolución.</span></div></div><div className="legend"><span><i className="dot income"/>Ingresos</span><span><i className="dot expense"/>Egresos</span></div></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Resumen financiero por lote</p></div><button className="text-button" onClick={()=>setActive('Ciclos productivos')}>Ver ciclos →</button></div><div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>Aún no hay ciclos sincronizados</b><span>Conecta Biofloc para consultar ciclos y costos.</span></div></section></div><section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos registros financieros</p></div><button className="text-button" onClick={()=>setActive('Movimientos')}>Ver movimientos →</button></div><div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos registrados todavía.</span></div></section><footer>AquaConta <span>•</span> Gestión financiera y contable <span>•</span> COP</footer></div></main></div>}
-function Metric({title,value,icon,note,tone}:{title:string;value:string;icon:React.ReactNode;note:string;tone:string}){return <div className="metric-card"><div className="metric-top"><span>{title}</span><div className={`metric-icon ${tone}`}>{icon}</div></div><strong>{value}</strong><small>{note}</small></div>}
+import { useEffect, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import VouchersPage from './pages/VouchersPage'
+import CashBankPage from './pages/CashBankPage'
+import ThirdPartiesPage from './pages/ThirdPartiesPage'
+import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, Wallet, Users } from 'lucide-react'
+
+type NavItem = { label: string; icon: typeof LayoutDashboard }
+type Session = { access_token: string; user: { full_name: string; email: string }; business: { name: string; role: string } }
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
+const sections: { title: string; items: NavItem[] }[] = [
+  { title: 'GENERAL', items: [{ label: 'Panel principal', icon: LayoutDashboard }, { label: 'Ciclos productivos', icon: Fish }] },
+  { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Clientes y proveedores', icon: Users }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }] },
+  { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
+]
+const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
+
+export default function App() {
+  const [session, setSession] = useState<Session | null>(null)
+  if (!session) return <LoginScreen onLogin={setSession} />
+  return <Dashboard session={session} onLogout={() => setSession(null)} />
+}
+
+function LoginScreen({ onLogin }: { onLogin: (session: Session) => void }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(''); setLoading(true)
+    try {
+      const response = await fetch(`${API_URL}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.detail || 'No fue posible iniciar sesión.')
+      onLogin(data as Session)
+    } catch (err) { setError(err instanceof Error ? err.message : 'Error de conexión con AquaConta.') }
+    finally { setLoading(false) }
+  }
+  return <div className="login-shell"><div className="login-card"><div className="login-brand"><div className="brand-mark"><Fish size={24}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div><div className="login-copy"><span>BIENVENIDO</span><h1>Tu operación, bajo control.</h1><p>Ingresa para administrar las finanzas y la contabilidad de tu negocio.</p></div><form onSubmit={submit} className="login-form"><label>Correo electrónico<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="correo@empresa.com" required/></label><label>Contraseña<input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Tu contraseña" required/></label>{error && <div className="login-error">{error}</div>}<button className="login-submit" disabled={loading}>{loading ? 'Ingresando…' : 'Iniciar sesión'}</button></form><div className="login-foot"><ShieldCheck size={14}/> Acceso privado y protegido</div></div><div className="login-bottom">AquaConta · Control financiero y contable piscícola</div></div>
+}
+
+function Dashboard({ session, onLogout }: { session: Session; onLogout: () => void }) {
+  const [active, setActive] = useState('Panel principal')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [period, setPeriod] = useState('Este mes')
+  return <div className="shell">
+    <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
+      <div className="brand"><div className="brand-mark"><Fish size={23}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div>
+      <div className="business-switch"><div className="business-avatar">AC</div><div><b>{session.business.name}</b><small>Cuenta principal</small></div><ChevronDown size={16}/></div>
+      <nav>{sections.map(section => <div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item => <button key={item.label} className={`nav-link ${active === item.label ? 'selected' : ''}`} onClick={() => { setActive(item.label); setMenuOpen(false) }}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav>
+      <div className="sidebar-bottom"><button className="nav-link"><Settings size={18}/>Configuración</button><button className="nav-link"><CircleHelp size={18}/>Ayuda</button><div className="profile"><div className="profile-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div><div><b>{session.user.full_name}</b><small>{session.business.role}</small></div><button className="logout-icon" title="Cerrar sesión" onClick={onLogout}><LogOut size={16}/></button></div></div>
+    </aside>
+    <main className="main">
+      <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
+      <div className="content">
+        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Panel principal" ? <>
+        <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
+        <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
+        <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
+        <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Flujo de dinero</h2><p>Ingresos y egresos por periodo</p></div><span className="muted-tag">{period}</span></div><div className="empty-chart"><div className="chart-lines"><i/><i/><i/><i/></div><div className="chart-empty-content"><div className="chart-icon"><ChartNoAxesCombined size={23}/></div><b>Tu flujo financiero aparecerá aquí</b><span>Cuando registres movimientos, verás su evolución.</span></div></div><div className="legend"><span><i className="dot income"/>Ingresos</span><span><i className="dot expense"/>Egresos</span></div></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Resumen financiero por lote</p></div><button className="text-button" onClick={() => setActive('Ciclos productivos')}>Ver ciclos →</button></div><div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>Aún no hay ciclos sincronizados</b><span>Conecta Biofloc para consultar ciclos y costos.</span></div></section></div>
+        <section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos registros financieros</p></div><button className="text-button" onClick={() => setActive('Movimientos')}>Ver movimientos →</button></div><div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos registrados todavía.</span></div></section>
+        <footer>AquaConta <span>•</span> Gestión financiera y contable <span>•</span> COP</footer>
+        </> : <section className="panel module-placeholder"><div className="eyebrow">MÓDULO EN CONSTRUCCIÓN</div><h2>{active}</h2><p>Este módulo está en el plan de desarrollo de AquaConta. Seguiremos habilitándolo por etapas.</p></section>}
+      </div>
+    </main>
+  </div>
+}
+
+
+
+type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
+type BioflocHistory = { feeding_plan_comparison:{basis:string;stocked_fish:string;reference_stocked_fish:string;scale_factor:string;elapsed_weeks_with_feed:number;latest_feed_date:string|null;planned_total_20_weeks_kg:string;weekly:{week:number;planned_feed_kg:string;actual_feed_kg:string;weekly_variance_kg:string;planned_cumulative_kg:string;actual_cumulative_kg:string;protein_percent:number}[]}; production_efficiency_diagnostics:{initial_biomass_kg:string;latest_valid_average_weight_g:string|null;estimated_live_population:string;estimated_live_biomass_kg:string|null;feed_consumed_kg:string;estimated_mortality_biomass_removed_kg:string;mortality_biomass_estimates:{mortality_id:string;date:string|null;fish_count:string;reference_biometry_date:string|null;reference_average_weight_g:string|null;estimated_biomass_removed_kg:string|null;estimate_timing:string}[];estimated_biomass_gain_kg:string|null;apparent_fca:string|null;average_daily_gain_g:string|null;elapsed_days_since_stocking:number|null;interpretation:string}; biometry_history:{id:string;measured_at:string;sample_count:string;sample_total_g:string;average_weight_g:string|null;quality_flag:string|null}[]; daily_operational_history:{date:string;feed_kg:string;feed_cost:string;biofloc_input_cost:string;cumulative_feed_cost:string;cumulative_biofloc_input_cost:string;feeding_events:number}[]; totals:{biometry_records:number;feeding_events:number;feed_quantity_kg:string;feed_cost:string;biofloc_input_cost:string;feed_days_with_records:number;feed_date_span_days:number;days_without_feed_record:number}; data_quality:{biometry_records_same_day:number;note:string} }
+type BioflocProduction = { cycle_code:string; stocked_fish:number; mortality_count:number; harvested_fish:number; estimated_live_population:number; mortality_events:number; latest_biometry:{biometry_id:string;date:string;sample_count:string;sample_total_g:string;average_weight_g:string}|null; estimated_live_biomass_kg:string|null; accumulated_direct_cost:string; estimated_cost_per_live_kg:string|null; biomass_status:string; source_estimated_months:number|null; method_note:string }
+type BioflocCostTrace = { cycle_code:string; cost_components:{fingerling_cost:string;feed_cost:string;biofloc_input_cost:string;other_direct_cost:string;tank_cost_unallocated:string}; reconciliation:{source_snapshot_direct_cost:string;traced_inventory_issue_cost:string;difference:string;all_issue_movements:number;unlinked_issue_movements:number;cycle_trace_complete:boolean}; harvested_kg:string; sold_kg:string; cost_per_kg:string|null; movement_detail:{reference_type:string;product_name:string;unit:string;movement_count:number;quantity:string;source_cost:string}[] }
+type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
+type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
+type BioflocValuation = { method:string; status:string; items:{product_id:string;name:string|null;unit:string|null;quantity:string;value:string;average_unit_cost:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string}; issues:{movement_id:string;reason:string}[]; note:string }
+type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
+
+function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
+  const biometric = (history?.biometry_history||[]).filter(x=>x.average_weight_g!==null && !x.quality_flag).slice().sort((a,b)=>new Date(a.measured_at).getTime()-new Date(b.measured_at).getTime())
+  const daily = history?.daily_operational_history||[]
+  const growthW=720,growthH=220,pad=34
+  const weights=biometric.map(x=>Number(x.average_weight_g||0))
+  const maxWeight=Math.max(1,...weights)*1.12
+  const growthPoints=biometric.map((item,index)=>{
+    const x=pad+(biometric.length<2?0:index*(growthW-pad*2)/(biometric.length-1))
+    const y=growthH-pad-(Number(item.average_weight_g||0)/maxWeight)*(growthH-pad*2)
+    return {x,y,item}
+  })
+  const growthPath=growthPoints.map((p,index)=>(index?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+  const costs=daily.filter(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)>0)
+  const costW=720,costH=190,costPad=34
+  const maxCost=Math.max(1,...costs.map(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)))*1.1
+  const costPoints=costs.map((item,index)=>({x:costPad+(costs.length<2?0:index*(costW-costPad*2)/(costs.length-1)),y:costH-costPad-((Number(item.cumulative_feed_cost||0)+Number(item.cumulative_biofloc_input_cost||0))/maxCost)*(costH-costPad*2),item}))
+  const costPath=costPoints.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+  return <section className="panel"><div className="panel-heading"><div><h2>Evolución del cultivo</h2><p>Tendencias calculadas a partir de registros reales sincronizados.</p></div><span className="muted-tag">Sin proyecciones</span></div>
+    <div className="dashboard-grid">
+      <div><h3>Peso promedio por biometría</h3><p className="muted-tag">Se excluyen del trazado mediciones marcadas para revisión; permanecen en la tabla.</p>
+        {growthPoints.length>0?<><svg viewBox={'0 0 '+growthW+' '+growthH} role="img" aria-label="Gráfica de peso promedio por biometría" style={{width:'100%',height:'auto',overflow:'visible'}}><line x1={pad} y1={growthH-pad} x2={growthW-pad} y2={growthH-pad} stroke="currentColor" opacity=".2"/><line x1={pad} y1={pad} x2={pad} y2={growthH-pad} stroke="currentColor" opacity=".2"/><path d={growthPath} fill="none" stroke="#23845b" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{growthPoints.map((p)=><g key={p.item.id}><circle cx={p.x} cy={p.y} r="4.5" fill="#23845b"/><title>{new Date(p.item.measured_at).toLocaleDateString('es-CO',{timeZone:'UTC'})}: {Number(p.item.average_weight_g).toLocaleString('es-CO')} g</title></g>)}</svg><div className="legend"><span>{biometric.length} mediciones válidas</span><b>{Number(biometric[biometric.length-1].average_weight_g).toLocaleString('es-CO')} g último dato válido</b></div></>:<div className="empty-state">No hay suficientes biometrías válidas para graficar.</div>}
+      </div>
+      <div><h3>Costo operativo acumulado</h3><p className="muted-tag">Alimento e insumos Biofloc consumidos; no incluye alevinos.</p>
+        {costPoints.length>0?<><svg viewBox={'0 0 '+costW+' '+costH} role="img" aria-label="Gráfica de costos operativos acumulados" style={{width:'100%',height:'auto',overflow:'visible'}}><line x1={costPad} y1={costH-costPad} x2={costW-costPad} y2={costH-costPad} stroke="currentColor" opacity=".2"/><line x1={costPad} y1={costPad} x2={costPad} y2={costH-costPad} stroke="currentColor" opacity=".2"/><path d={costPath} fill="none" stroke="#b77935" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{costPoints.map((p)=><g key={p.item.date}><circle cx={p.x} cy={p.y} r="3.5" fill="#b77935"/><title>{p.item.date}: {money.format(Number(p.item.cumulative_feed_cost)+Number(p.item.cumulative_biofloc_input_cost))}</title></g>)}</svg><div className="legend"><span>{costPoints.length} días con consumos</span><b>{money.format(Number(costs[costs.length-1].cumulative_feed_cost)+Number(costs[costs.length-1].cumulative_biofloc_input_cost))} acumulado</b></div></>:<div className="empty-state">No hay consumos valorizados para graficar.</div>}
+      </div>
+    </div>
+  </section>
+}
+
+function BioflocIntegrationPage({token}:{token:string}) {
+  const [data,setData]=useState<BioflocStatus|null>(null)
+  const [inventory,setInventory]=useState<BioflocInventory|null>(null)
+  const [kardex,setKardex]=useState<BioflocKardex|null>(null)
+  const [valuation,setValuation]=useState<BioflocValuation|null>(null)
+  const [costTrace,setCostTrace]=useState<BioflocCostTrace|null>(null)
+  const [production,setProduction]=useState<BioflocProduction|null>(null)
+  const [history,setHistory]=useState<BioflocHistory|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [syncing,setSyncing]=useState(false)
+  const [error,setError]=useState('')
+  const [message,setMessage]=useState('')
+  async function load(){
+    setLoading(true);setError('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/status',{headers:{Authorization:'Bearer '+token}})
+      const result=await response.json()
+      if(!response.ok)throw new Error(result.detail||'No se pudo consultar la integración.')
+      setData(result as BioflocStatus)
+      const firstCycle=(result as BioflocStatus).cycles?.[0]
+      if(firstCycle){const cr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/cost-trace',{headers:{Authorization:'Bearer '+token}});const cv=await cr.json();if(!cr.ok)throw new Error(cv.detail||'No se pudo consultar la trazabilidad de costos.');setCostTrace(cv as BioflocCostTrace)}else setCostTrace(null)
+      if(firstCycle){const pr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/production',{headers:{Authorization:'Bearer '+token}});const pv=await pr.json();if(!pr.ok)throw new Error(pv.detail||'No se pudo consultar biomasa y población.');setProduction(pv as BioflocProduction)}else setProduction(null)
+      if(firstCycle){const hr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/history',{headers:{Authorization:'Bearer '+token}});const hv=await hr.json();if(!hr.ok)throw new Error(hv.detail||'No se pudo consultar el historial productivo.');setHistory(hv as BioflocHistory)}else setHistory(null)
+      const ir=await fetch(API_URL+'/integrations/biofloc/inventory',{headers:{Authorization:'Bearer '+token}})
+      const iv=await ir.json()
+      if(!ir.ok)throw new Error(iv.detail||'No se pudo consultar el inventario.')
+      setInventory(iv as BioflocInventory)
+      const kr=await fetch(API_URL+'/integrations/biofloc/inventory/kardex?limit=100',{headers:{Authorization:'Bearer '+token}})
+      const kv=await kr.json()
+      if(!kr.ok)throw new Error(kv.detail||'No se pudo consultar el kardex.')
+      setKardex(kv as BioflocKardex)
+      const vr=await fetch(API_URL+'/integrations/biofloc/inventory/valuation',{headers:{Authorization:'Bearer '+token}})
+      const vv=await vr.json()
+      if(!vr.ok)throw new Error(vv.detail||'No se pudo calcular la valoración.')
+      setValuation(vv as BioflocValuation)
+    }catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
+    finally{setLoading(false)}
+  }
+  async function synchronize(){
+    setSyncing(true);setError('');setMessage('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/sync',{method:'POST',headers:{Authorization:'Bearer '+token}})
+      const result=await response.json()
+      if(!response.ok)throw new Error(result.detail||'La sincronización no se completó.')
+      setMessage(result.message||'Sincronización completada.')
+      await load()
+    }catch(err){setError(err instanceof Error?err.message:'Error de sincronización.')}
+    finally{setSyncing(false)}
+  }
+  useEffect(()=>{void load()},[token])
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">INTEGRACIÓN OPERATIVA</div><h1>Ciclos productivos</h1><p>Consulta lotes, cosechas y costos operativos sincronizados desde Biofloc ERP.</p></div><button className="login-submit" onClick={()=>void synchronize()} disabled={syncing||loading||!data?.connected_configured}>{syncing?'Sincronizando…':'Sincronizar Biofloc'}</button></div>
+    {error&&<div className="login-error account-alert">{error}</div>}
+    {message&&<div className="notice"><ShieldCheck size={17}/><span>{message}</span></div>}
+    {loading?<div className="panel table-empty">Consultando estado de la integración…</div>:<>
+      <div className="notice"><Activity size={17}/><span><b>{data?.connected_configured?'Conexión configurada':'Falta configuración'}</b> · Los datos se importan en modo espejo. Esta sincronización no crea comprobantes contables ni modifica Biofloc.</span></div>
+      <section className="metric-grid">
+        <Metric title="Ciclos sincronizados" value={String(data?.cycles_mirrored??0)} icon={<Fish/>} note="Lotes operativos de Biofloc" tone="green"/>
+        <Metric title="Resúmenes de costos" value={String(data?.cost_snapshots??0)} icon={<Package/>} note="Costos reportados por lote" tone="blue"/>
+        <Metric title="Recursos espejados" value={String(data?.source_records?.length??0)} icon={<Activity/>} note="Tipos de datos sincronizados" tone="purple"/>
+        <Metric title="Última ejecución" value={data?.last_sync?.status||'Sin ejecutar'} icon={<ChartNoAxesCombined/>} note={data?.last_sync?.finished_at?new Date(data.last_sync.finished_at).toLocaleString('es-CO'):'No hay sincronizaciones'} tone="orange"/>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Lotes y costos por ciclo</h2><p>El costo por kg se muestra únicamente cuando Biofloc lo reporta.</p></div><button className="text-button" onClick={()=>void load()}>Actualizar ↻</button></div>
+        {!data?.cycles?.length?<div className="table-empty"><div className="empty-icon small"><Fish size={19}/></div><span>No hay ciclos espejados todavía. Ejecuta la sincronización para importar los lotes.</span></div>:
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Lote</th><th>Estanque</th><th>Estado</th><th>Siembra</th><th>Costo directo</th><th>Cosechado</th><th>Costo / kg</th></tr></thead><tbody>{data.cycles.map(c=><tr key={c.source_cycle_id}><td>{c.cycle_code}</td><td>{c.source_tank_id||'—'}</td><td>{c.status}</td><td>{c.stocking_date||'—'}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?(Number(c.harvested_kg).toLocaleString('es-CO')+' kg'):'—'}</td><td>{c.cost_per_kg?money.format(Number(c.cost_per_kg)):'Pendiente'}</td></tr>)}</tbody></table></div>}
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Producción en proceso</h2><p>Población y biomasa estimadas a partir de siembra, mortalidades y última biometría real de Biofloc.</p></div><span className="muted-tag">{production?.biomass_status==='ESTIMATED'?'Estimación operativa':'Sin biometría'}</span></div>
+        <div className="metric-grid">
+          <Metric title="Peces sembrados" value={Number(production?.stocked_fish||0).toLocaleString('es-CO')} icon={<Fish/>} note="Registro de siembra" tone="blue"/>
+          <Metric title="Mortalidad acumulada" value={Number(production?.mortality_count||0).toLocaleString('es-CO')} icon={<Activity/>} note={String(production?.mortality_events||0)+' eventos registrados'} tone="orange"/>
+          <Metric title="Población viva estimada" value={Number(production?.estimated_live_population||0).toLocaleString('es-CO')} icon={<Fish/>} note="Siembra menos mortalidad y cosecha" tone="green"/>
+          <Metric title="Biomasa viva estimada" value={production?.estimated_live_biomass_kg!==null&&production?.estimated_live_biomass_kg!==undefined?Number(production.estimated_live_biomass_kg).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg':'Pendiente'} icon={<Package/>} note="Población × peso promedio" tone="purple"/>
+          <Metric title="Costo por kg vivo (estimado)" value={production?.estimated_cost_per_live_kg?money.format(Number(production.estimated_cost_per_live_kg)):'Pendiente'} icon={<Activity/>} note="Costo acumulado ÷ biomasa viva" tone="orange"/>
+        </div>
+        <div className="notice"><Activity size={17}/><span>Última biometría: {production?.latest_biometry?.date?new Date(production.latest_biometry.date).toLocaleString('es-CO'):'Sin registros'} · Peso promedio: {production?.latest_biometry?Number(production.latest_biometry.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'} · Muestra: {production?.latest_biometry?.sample_count||'—'} peces.</span></div>
+        {production?.source_estimated_months!==null&&production?.source_estimated_months!==undefined&&production.source_estimated_months!==5&&<div className="login-error account-alert">Diferencia de configuración: Biofloc reporta un ciclo estimado de {production.source_estimated_months} meses, mientras el plan de trabajo de AquaConta está definido en 20 semanas (aproximadamente 5 meses). No se modificó el dato de origen. Verifica y alinea la configuración del lote en Biofloc cuando corresponda.</div>}
+        <p className="muted-tag">Costo directo acumulado: {money.format(Number(production?.accumulated_direct_cost||0))}. El costo por kg vivo es un indicador provisional de gestión; no equivale al costo definitivo por kg cosechado. La biomasa es una estimación técnica, no una cosecha ni inventario contable definitivo. {production?.method_note||''}</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Indicadores de eficiencia productiva</h2><p>Diagnósticos calculados con biometría, siembra, mortalidad y alimentación registrada.</p></div><span className="muted-tag">Estimaciones</span></div>
+        <div className="metric-grid">
+          <Metric title="Ganancia diaria promedio" value={history?.production_efficiency_diagnostics.average_daily_gain_g!==null&&history?.production_efficiency_diagnostics.average_daily_gain_g!==undefined?Number(history.production_efficiency_diagnostics.average_daily_gain_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g/día':'Pendiente'} icon={<Activity/>} note="Desde peso inicial de siembra" tone="green"/>
+          <Metric title="FCA aparente" value={history?.production_efficiency_diagnostics.apparent_fca!==null&&history?.production_efficiency_diagnostics.apparent_fca!==undefined?Number(history.production_efficiency_diagnostics.apparent_fca).toLocaleString('es-CO',{maximumFractionDigits:3}):'Pendiente'} icon={<Package/>} note="Indicador preliminar, no FCA definitiva" tone="orange"/>
+          <Metric title="Ganancia estimada de biomasa" value={history?.production_efficiency_diagnostics.estimated_biomass_gain_kg!==null&&history?.production_efficiency_diagnostics.estimated_biomass_gain_kg!==undefined?Number(history.production_efficiency_diagnostics.estimated_biomass_gain_kg).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg':'Pendiente'} icon={<Fish/>} note="Biomasa actual menos biomasa inicial" tone="blue"/>
+          <Metric title="Supervivencia estimada" value={production?.stocked_fish?((Number(production.estimated_live_population||0)/Number(production.stocked_fish))*100).toLocaleString('es-CO',{maximumFractionDigits:2})+'%':'Pendiente'} icon={<Fish/>} note="Población viva estimada ÷ siembra" tone="green"/>
+          <Metric title="Biomasa viva estimada" value={history?.production_efficiency_diagnostics.estimated_live_biomass_kg!==null&&history?.production_efficiency_diagnostics.estimated_live_biomass_kg!==undefined?Number(history.production_efficiency_diagnostics.estimated_live_biomass_kg).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg':'Pendiente'} icon={<Package/>} note="Población estimada × último peso válido" tone="purple"/>
+          <Metric title="Alimento suministrado" value={history?.production_efficiency_diagnostics.feed_consumed_kg!==null&&history?.production_efficiency_diagnostics.feed_consumed_kg!==undefined?Number(history.production_efficiency_diagnostics.feed_consumed_kg).toLocaleString('es-CO',{maximumFractionDigits:3})+' kg':'Pendiente'} icon={<Activity/>} note="Suma de registros de alimentación" tone="orange"/>
+          <Metric title="Biomasa retirada estimada por mortalidad" value={history?.production_efficiency_diagnostics.estimated_mortality_biomass_removed_kg!==undefined?Number(history.production_efficiency_diagnostics.estimated_mortality_biomass_removed_kg).toLocaleString('es-CO',{maximumFractionDigits:4})+' kg':'Pendiente'} icon={<Activity/>} note="Estimación basada en biometrías cercanas" tone="orange"/>
+        </div>
+        {(history?.production_efficiency_diagnostics.mortality_biomass_estimates?.length||0)>0&&<div className="table-wrap"><h3>Detalle de biomasa retirada estimada por mortalidad</h3><table><thead><tr><th>Fecha mortalidad</th><th>Peces</th><th>Biometría de referencia</th><th>Peso promedio</th><th>Biomasa estimada</th><th>Referencia</th></tr></thead><tbody>{(history?.production_efficiency_diagnostics.mortality_biomass_estimates||[]).map(item=><tr key={item.mortality_id}><td>{item.date?new Date(item.date+'T12:00:00').toLocaleDateString('es-CO'):'—'}</td><td>{Number(item.fish_count).toLocaleString('es-CO')}</td><td>{item.reference_biometry_date?new Date(item.reference_biometry_date+'T12:00:00').toLocaleDateString('es-CO'):'Sin biometría'}</td><td>{item.reference_average_weight_g!==null?Number(item.reference_average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:3})+' g':'—'}</td><td>{item.estimated_biomass_removed_kg!==null?Number(item.estimated_biomass_removed_kg).toLocaleString('es-CO',{maximumFractionDigits:4})+' kg':'No calculable'}</td><td>{item.estimate_timing==='POSTERIOR'?'Biometría posterior (retrospectiva)':item.estimate_timing==='ANTERIOR_OR_SAME'?'Biometría anterior/contemporánea':'Sin referencia'}</td></tr>)}</tbody></table></div>}
+        <p className="muted-tag">{history?.production_efficiency_diagnostics.interpretation||'Indicadores pendientes de datos suficientes.'}</p>
+      </section>
+      <ProductionTrendCharts history={history}/>
+      <section className="panel"><div className="panel-heading"><div><h2>Alimentación real frente al programa de referencia</h2><p>Comparación semanal desde la siembra, ajustada proporcionalmente a la población inicial.</p></div><span className="muted-tag">20 semanas · referencia</span></div>
+        <div className="metric-grid">
+          <Metric title="Población sembrada" value={Number(history?.feeding_plan_comparison.stocked_fish||0).toLocaleString('es-CO')} icon={<Fish/>} note="Lote actual" tone="blue"/>
+          <Metric title="Programa total de referencia" value={Number(history?.feeding_plan_comparison.planned_total_20_weeks_kg||0).toLocaleString('es-CO',{maximumFractionDigits:1})+' kg'} icon={<Package/>} note="Escalado desde 2.570 peces" tone="green"/>
+          <Metric title="Semanas con registros" value={String(history?.feeding_plan_comparison.elapsed_weeks_with_feed||0)} icon={<Activity/>} note="No implica continuidad diaria" tone="orange"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Semana</th><th>Proteína ref.</th><th>Plan alimento</th><th>Real alimento</th><th>Desviación</th><th>Plan acum.</th><th>Real acum.</th></tr></thead><tbody>{(history?.feeding_plan_comparison.weekly||[]).map(item=><tr key={item.week}><td>{item.week}</td><td>{item.protein_percent}%</td><td>{Number(item.planned_feed_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{Number(item.actual_feed_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{Number(item.weekly_variance_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{Number(item.planned_cumulative_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{Number(item.actual_cumulative_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td></tr>)}</tbody></table></div>
+        <p className="muted-tag">{history?.feeding_plan_comparison.basis||'Programa de referencia pendiente.'} El plan es una guía de comparación, no una dosis automática ni una recomendación de suministro. Debe validarse contra biomasa, temperatura, oxígeno disuelto y apetito observado.</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Historial de crecimiento y operación</h2><p>Mediciones biométricas y consumo de alimento registrados en Biofloc.</p></div><span className="muted-tag">{history?.totals.biometry_records||0} biometrías</span></div>
+        <div className="metric-grid">
+          <Metric title="Muestras biométricas" value={String(history?.totals.biometry_records||0)} icon={<Activity/>} note="Registros originales" tone="blue"/>
+          <Metric title="Eventos de alimentación" value={String(history?.totals.feeding_events||0)} icon={<Fish/>} note="Registros sincronizados" tone="green"/>
+          <Metric title="Alimento suministrado" value={Number(history?.totals.feed_quantity_kg||0).toLocaleString('es-CO',{maximumFractionDigits:2})+' kg'} icon={<Package/>} note="Suma de alimentaciones" tone="orange"/>
+          <Metric title="Costo de alimentación" value={money.format(Number(history?.totals.feed_cost||0))} icon={<Activity/>} note="Solo salidas vinculadas a alimentación" tone="purple"/>
+          <Metric title="Costo insumos Biofloc" value={money.format(Number(history?.totals.biofloc_input_cost||0))} icon={<Package/>} note="Acondicionamiento y aplicaciones" tone="orange"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha biometría</th><th>Peso promedio</th><th>Muestra</th><th>Peso total muestra</th></tr></thead><tbody>{(history?.biometry_history||[]).slice().reverse().map(item=><tr key={item.id}><td>{item.measured_at?new Date(item.measured_at).toLocaleDateString('es-CO',{timeZone:'UTC'}):'—'}</td><td>{item.average_weight_g!==null?Number(item.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'}</td><td>{Number(item.sample_count).toLocaleString('es-CO')}</td><td>{Number(item.sample_total_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g'}{item.quality_flag&&<span className="muted-tag"> · Revisar posible error</span>}</td></tr>)}</tbody></table></div>
+        <div className="panel-heading"><div><h3>Alimentación por día</h3><p>Cantidades realmente registradas; no son proyecciones.</p></div></div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Eventos</th><th>Alimento</th><th>Costo alimento</th><th>Costo insumos Biofloc</th></tr></thead><tbody>{(history?.daily_operational_history||[]).filter(x=>Number(x.feed_kg)>0).slice().reverse().slice(0,20).map(item=><tr key={item.date}><td>{new Date(item.date+'T12:00:00Z').toLocaleDateString('es-CO',{timeZone:'UTC'})}</td><td>{item.feeding_events}</td><td>{Number(item.feed_kg).toLocaleString('es-CO',{maximumFractionDigits:2})} kg</td><td>{money.format(Number(item.feed_cost||0))}</td><td>{money.format(Number(item.biofloc_input_cost||0))}</td></tr>)}</tbody></table></div>
+        {(history?.totals.days_without_feed_record||0)>0&&<div className="login-error account-alert">Hay {history?.totals.days_without_feed_record} días sin registro de alimentación dentro del periodo observado ({history?.totals.feed_days_with_records} días con registros de {history?.totals.feed_date_span_days}). Verifica si fueron días sin suministro o registros pendientes; no se completan automáticamente.</div>}
+        {(history?.data_quality.biometry_records_same_day||0)>0&&<div className="login-error account-alert">Hay {history?.data_quality.biometry_records_same_day} biometrías adicionales en fechas que tienen más de una medición. Se conservan separadas para no ocultar registros.</div>}
+        <p className="muted-tag">El historial muestra registros fuente sin promediar mediciones repetidas ni inventar valores faltantes. Las diferencias de pesaje deben validarse antes de usarse en proyecciones.</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Costos trazables por ciclo</h2><p>Consumos reales agrupados por su referencia operativa en Biofloc.</p></div><span className="muted-tag">{costTrace?.reconciliation.cycle_trace_complete?'Conciliado':'Pendiente de revisión'}</span></div>
+        <div className="metric-grid">
+          <Metric title="Alevinos" value={money.format(Number(costTrace?.cost_components.fingerling_cost||0))} icon={<Fish/>} note="Siembra" tone="blue"/>
+          <Metric title="Alimentación" value={money.format(Number(costTrace?.cost_components.feed_cost||0))} icon={<Activity/>} note="Alimento consumido" tone="orange"/>
+          <Metric title="Insumos Biofloc" value={money.format(Number(costTrace?.cost_components.biofloc_input_cost||0))} icon={<Package/>} note="Acondicionamiento y aplicaciones" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Referencia</th><th>Producto</th><th>Movimientos</th><th>Cantidad</th><th>Costo</th></tr></thead><tbody>{(costTrace?.movement_detail||[]).map((item,index)=><tr key={item.reference_type+'-'+item.product_name+'-'+index}><td>{item.reference_type}</td><td>{item.product_name}</td><td>{item.movement_count}</td><td>{Number(item.quantity).toLocaleString('es-CO')} {item.unit}</td><td>{money.format(Number(item.source_cost))}</td></tr>)}</tbody></table></div>
+        <div className="notice"><ShieldCheck size={17}/><span>Conciliación: costo reportado {money.format(Number(costTrace?.reconciliation.source_snapshot_direct_cost||0))}; costo trazado {money.format(Number(costTrace?.reconciliation.traced_inventory_issue_cost||0))}; diferencia {money.format(Number(costTrace?.reconciliation.difference||0))}. Movimientos de salida sin vínculo: {costTrace?.reconciliation.unlinked_issue_movements??'—'}.</span></div>
+        <p className="muted-tag">Cosecha: {Number(costTrace?.harvested_kg||0).toLocaleString('es-CO')} kg · Venta: {Number(costTrace?.sold_kg||0).toLocaleString('es-CO')} kg. El costo por kg se calcula cuando exista cosecha registrada.</p>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Inventario valorizado</h2><p>Existencias calculadas desde movimientos de Biofloc; valoración provisional.</p></div></div>
+        <div className="metric-grid">
+          <Metric title="Valor comprado" value={money.format(Number(inventory?.totals.purchased_value||0))} icon={<Package/>} note="Entradas" tone="blue"/>
+          <Metric title="Costo consumido" value={money.format(Number(inventory?.totals.consumed_value||0))} icon={<Activity/>} note="Salidas" tone="orange"/>
+          <Metric title="Valor en existencia" value={money.format(Number(inventory?.totals.on_hand_value||0))} icon={<Package/>} note="Saldo provisional" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Unidad</th><th>Comprado</th><th>Consumido</th><th>Existencia</th><th>Valor existencia</th></tr></thead><tbody>{(inventory?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{item.unit||"—"}</td><td>{Number(item.purchased_quantity).toLocaleString("es-CO")}</td><td>{Number(item.consumed_quantity).toLocaleString("es-CO")}</td><td>{Number(item.on_hand_quantity).toLocaleString("es-CO")}</td><td>{money.format(Number(item.on_hand_value))}</td></tr>)}</tbody></table></div>
+        <p className="muted-tag">Valoración provisional basada en los costos registrados por Biofloc. No es todavía un saldo contable definitivo.</p>
+        <div className="panel-heading"><div><h3>Valoración por promedio ponderado móvil</h3><p>Cálculo cronológico informativo; no genera asientos contables.</p></div><span className="muted-tag">{valuation?.status==="VALID"?"Validación superada":"Requiere revisión"}</span></div>
+        <div className="metric-grid">
+          <Metric title="Compras" value={money.format(Number(valuation?.totals.purchased_value||0))} icon={<Package/>} note="Entradas" tone="blue"/>
+          <Metric title="Consumo al promedio" value={money.format(Number(valuation?.totals.consumed_value||0))} icon={<Activity/>} note="Salidas recalculadas" tone="orange"/>
+          <Metric title="Existencia al promedio" value={money.format(Number(valuation?.totals.on_hand_value||0))} icon={<Package/>} note="Saldo calculado" tone="green"/>
+        </div>
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Producto</th><th>Existencia</th><th>Costo promedio</th><th>Valor calculado</th></tr></thead><tbody>{(valuation?.items||[]).map(item=><tr key={item.product_id}><td>{item.name||("Producto "+item.product_id)}</td><td>{Number(item.quantity).toLocaleString("es-CO")} {item.unit||""}</td><td>{money.format(Number(item.average_unit_cost))}</td><td>{money.format(Number(item.value))}</td></tr>)}</tbody></table></div>
+        {(valuation?.issues.length||0)>0&&<div className="login-error account-alert">{valuation?.issues.length} movimientos requieren revisión.</div>}
+        <p className="muted-tag">Método promedio ponderado móvil. Los costos de Biofloc se conservan para conciliación.</p>
+        <div className="panel-heading"><div><h3>Kárdex de movimientos recientes</h3><p>Últimos 100 movimientos; el saldo acumulado respeta fecha e identificador de origen.</p></div></div>
+        <div className="metric-grid">
+          <Metric title="Movimientos" value={String(kardex?.checks.movement_count??0)} icon={<Activity/>} note="Total importado" tone="blue"/>
+          <Metric title="Entradas de compra" value={String(kardex?.checks.purchase_receipts??0)} icon={<Package/>} note="Referencias DETALLE_COMPRA" tone="green"/>
+          <Metric title="Sin vínculo de ciclo" value={String(kardex?.checks.unlinked_non_purchase??0)} icon={<Activity/>} note="Excluye compras de inventario" tone="orange"/>
+        </div>
+        {(kardex?.checks.unknown_types??0)>0&&<div className="login-error account-alert">Hay movimientos con tipo no clasificado. La valoración requiere revisión.</div>}
+        <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Producto</th><th>Movimiento</th><th>Referencia</th><th>Cantidad</th><th>Costo</th><th>Saldo cantidad</th></tr></thead><tbody>{(kardex?.items||[]).map(item=><tr key={item.source_id}><td>{item.event_date||'—'}</td><td>{item.product_name||('Producto '+item.product_id)}</td><td>{item.movement_type}</td><td>{item.reference_type||'—'} #{item.reference_id||'—'}</td><td>{item.quantity?Number(item.quantity).toLocaleString('es-CO')+' '+(item.unit||''): '—'}</td><td>{item.total_cost?money.format(Number(item.total_cost)):'—'}</td><td>{Number(item.running_quantity).toLocaleString('es-CO')} {item.unit||''}</td></tr>)}</tbody></table></div>
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Recursos importados</h2><p>Conteo de registros almacenados por tipo de recurso.</p></div></div><div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Recurso</th><th>Registros</th></tr></thead><tbody>{(data?.source_records||[]).map(r=><tr key={r.source_entity}><td>{r.source_entity}</td><td>{r.total}</td></tr>)}</tbody></table></div></section>
+    </>}
+  </>
+}
+
+
+type Account = { id: string; code: string; name: string; account_type: string; normal_balance: string; parent_id: string | null; liquidity_classification: 'CURRENT'|'NON_CURRENT'|null; is_inventory: boolean; is_postable: boolean; is_active: boolean }
+const accountTypes = [{value:'ASSET',label:'Activo'},{value:'LIABILITY',label:'Pasivo'},{value:'EQUITY',label:'Patrimonio'},{value:'REVENUE',label:'Ingreso'},{value:'EXPENSE',label:'Gasto'},{value:'PRODUCTION_COST',label:'Costo de producción'},{value:'COST_OF_SALES',label:'Costo de ventas'}]
+
+function AccountsPage({token}:{token:string}) {
+  const [accounts,setAccounts]=useState<Account[]>([])
+  const [loading,setLoading]=useState(true)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const [code,setCode]=useState('')
+  const [name,setName]=useState('')
+  const [type,setType]=useState('ASSET')
+  const [balance,setBalance]=useState('D')
+  const [parent,setParent]=useState('')
+  const [postable,setPostable]=useState(true)
+  const [liquidity,setLiquidity]=useState<'CURRENT'|'NON_CURRENT'>('CURRENT')
+  const [inventory,setInventory]=useState(false)
+  const [editingId,setEditingId]=useState<string|null>(null)
+  const [editLiquidity,setEditLiquidity]=useState<'CURRENT'|'NON_CURRENT'>('CURRENT')
+  const [editInventory,setEditInventory]=useState(false)
+  async function loadAccounts(){
+    setLoading(true);setError('')
+    try{const response=await fetch(API_URL+'/accounts',{headers:{Authorization:'Bearer '+token}});const data=await response.json();if(!response.ok)throw new Error(data.detail||'No se pudo consultar el plan de cuentas.');setAccounts(data as Account[])}
+    catch(err){setError(err instanceof Error?err.message:'Error de conexión.')}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{void loadAccounts()},[token])
+  async function createAccount(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();setSaving(true);setError('');setNotice('')
+    try{const response=await fetch(API_URL+'/accounts',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({code,name,account_type:type,normal_balance:balance,parent_id:parent||null,is_postable:postable,liquidity_classification:['ASSET','LIABILITY'].includes(type)?liquidity:null,is_inventory:type==='ASSET'?inventory:false})});const data=await response.json();if(!response.ok)throw new Error(data.detail||'No se pudo crear la cuenta.');setNotice('Cuenta '+data.code+' creada correctamente.');setCode('');setName('');setParent('');setInventory(false);setLiquidity('CURRENT');await loadAccounts()}
+    catch(err){setError(err instanceof Error?err.message:'Error al guardar.')}
+    finally{setSaving(false)}
+  }
+
+  async function saveClassification(accountId:string){
+    setSaving(true);setError('');setNotice('')
+    try{
+      const response=await fetch(API_URL+'/accounts/'+accountId+'/classification',{method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({liquidity_classification:editLiquidity,is_inventory:editInventory})})
+      const data=await response.json();if(!response.ok)throw new Error(data.detail||'No se pudo actualizar la clasificación.')
+      setNotice('Clasificación de '+data.code+' actualizada.');setEditingId(null);await loadAccounts()
+    }catch(err){setError(err instanceof Error?err.message:'Error al actualizar.')}
+    finally{setSaving(false)}
+  }
+  function startEdit(account:Account){
+    setEditingId(account.id);setEditLiquidity(account.liquidity_classification||'CURRENT');setEditInventory(account.is_inventory)
+  }
+  return <><div className="page-heading"><div><div className="eyebrow">CONTABILIDAD</div><h1>Plan de cuentas</h1><p>Catálogo contable de tu empresa. Las cuentas principales agrupan las cuentas imputables.</p></div><span className="muted-tag">{accounts.length} cuentas</span></div>
+    {error&&<div className="login-error account-alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
+    <div className="accounts-layout"><section className="panel"><div className="panel-heading"><div><h2>Catálogo</h2><p>Cuentas contables y su naturaleza</p></div><button className="text-button" onClick={()=>void loadAccounts()}>Actualizar ↻</button></div>
+      {loading?<div className="table-empty">Cargando plan de cuentas…</div>:accounts.length===0?<div className="table-empty">No hay cuentas registradas.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Código</th><th>Cuenta</th><th>Tipo</th><th>Naturaleza</th><th>Liquidez</th><th>Inventario</th><th>Uso</th><th>Acción</th></tr></thead><tbody>{accounts.map(a=><tr key={a.id} className={!a.is_postable?'account-parent':''}><td>{a.code}</td><td>{a.parent_id?'↳ ':''}{a.name}</td><td>{accountTypes.find(t=>t.value===a.account_type)?.label||a.account_type}</td><td>{a.normal_balance==='D'?'Débito':'Crédito'}</td><td>{a.liquidity_classification==='CURRENT'?'Corriente':a.liquidity_classification==='NON_CURRENT'?'No corriente':'—'}</td><td>{a.is_inventory?'Sí':'No'}</td><td>{a.is_postable?'Imputable':'Grupo'}</td><td>{['ASSET','LIABILITY'].includes(a.account_type)&&a.is_postable?<button type="button" className="text-button" onClick={()=>startEdit(a)}>Editar</button>: '—'}</td></tr>)}</tbody></table></div>}{editingId&&<div className="account-inline-editor"><b>Editar clasificación</b><label>Liquidez<select value={editLiquidity} onChange={e=>setEditLiquidity(e.target.value as 'CURRENT'|'NON_CURRENT')}><option value="CURRENT">Corriente</option><option value="NON_CURRENT">No corriente</option></select></label><label className="check-label"><input type="checkbox" checked={editInventory} onChange={e=>setEditInventory(e.target.checked)}/> Es inventario</label><button type="button" className="login-submit" disabled={saving} onClick={()=>void saveClassification(editingId!)}>{saving?'Guardando…':'Guardar cambios'}</button><button type="button" className="text-button" onClick={()=>setEditingId(null)}>Cancelar</button></div>}
+    </section>
+    <section className="panel account-form-panel"><div className="panel-heading"><div><h2>Nueva cuenta</h2><p>Agrega una cuenta al catálogo</p></div></div><form className="account-form" onSubmit={createAccount}><label>Código<input value={code} onChange={e=>setCode(e.target.value)} placeholder="Ej. 1103" required maxLength={24}/></label><label>Nombre<input value={name} onChange={e=>setName(e.target.value)} placeholder="Nombre de la cuenta" required maxLength={160}/></label><label>Tipo<select value={type} onChange={e=>setType(e.target.value)}>{accountTypes.map(t=><option key={t.value} value={t.value}>{t.label}</option>)}</select></label><label>Naturaleza<select value={balance} onChange={e=>setBalance(e.target.value)}><option value="D">Débito</option><option value="C">Crédito</option></select></label>{['ASSET','LIABILITY'].includes(type)&&<><label>Clasificación de liquidez<select value={liquidity} onChange={e=>setLiquidity(e.target.value as 'CURRENT'|'NON_CURRENT')}><option value="CURRENT">Corriente</option><option value="NON_CURRENT">No corriente</option></select></label>{type==='ASSET'&&<label className="check-label"><input type="checkbox" checked={inventory} onChange={e=>setInventory(e.target.checked)}/> Es inventario</label>}</>}<label>Cuenta agrupadora<select value={parent} onChange={e=>setParent(e.target.value)}><option value="">Sin cuenta padre</option>{accounts.filter(a=>!a.is_postable).map(a=><option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select></label><label className="check-label"><input type="checkbox" checked={postable} onChange={e=>setPostable(e.target.checked)}/> Permite registrar movimientos</label><button className="login-submit" disabled={saving}>{saving?'Guardando…':'Crear cuenta'}</button></form></section></div>
+  </>
+}
+
+function Metric({ title, value, icon, note, tone }: { title: string; value: string; icon: ReactNode; note: string; tone: string }) {
+  return <div className="metric-card"><div className="metric-top"><span>{title}</span><div className={`metric-icon ${tone}`}>{icon}</div></div><strong>{value}</strong><small>{note}</small></div>
+}

@@ -9,7 +9,7 @@ Sistema web financiero y contable interno para una operación piscícola. AquaCo
 - Moneda: COP | Zona horaria: America/Bogota
 
 ## Estado del proyecto
-**Fundación v0.1.0.** Incluye una interfaz inicial, API de salud y migración base para el núcleo contable. No contiene todavía el motor contable completo ni una conexión activa a Biofloc.
+**Fundación v0.2.0 (en desarrollo).** Incluye panel inicial, autenticación de primer propietario, catálogo base de cuentas, API de comprobantes en borrador y contabilización con validación de partida doble, y migraciones de integridad. Aún falta conectar una base Neon exclusiva de AquaConta, ejecutar migraciones en desarrollo y completar los módulos financieros e integración Biofloc.
 
 ## Inicio local
 
