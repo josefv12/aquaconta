@@ -478,12 +478,12 @@ def biofloc_cycle_cost_trace(
         GROUP BY 1,2,3 ORDER BY 1,2
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().all()
     totals = db.execute(text("""
-        SELECT COUNT(*)::int AS movements,
-               COUNT(*) FILTER (WHERE source_cycle_id IS NULL)::int AS unlinked,
-               COALESCE(SUM(amount),0) AS movement_cost
+        SELECT COUNT(*) FILTER (WHERE source_cycle_id=:cycle_id)::int AS movements,
+               COUNT(*) FILTER (WHERE source_cycle_id IS NULL)::int AS unlinked_global,
+               COALESCE(SUM(amount) FILTER (WHERE source_cycle_id=:cycle_id),0) AS movement_cost
         FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='movimientos_inventario'
-          AND payload->>'tipo_movimiento_id'='2' AND source_cycle_id=:cycle_id
+          AND payload->>'tipo_movimiento_id'='2'
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().one()
     by_type = {}
     for row in movements:
@@ -510,8 +510,8 @@ def biofloc_cycle_cost_trace(
             "traced_inventory_issue_cost": traced_cost,
             "difference": traced_cost - reported,
             "all_issue_movements": totals["movements"],
-            "unlinked_issue_movements": totals["unlinked"],
-            "cycle_trace_complete": totals["unlinked"] == 0 and traced_cost == reported,
+            "unlinked_issue_movements_global": totals["unlinked_global"],
+            "cycle_trace_complete": totals["unlinked_global"] == 0 and traced_cost == reported,
         },
         "harvested_kg": snapshot["harvested_kg"],
         "sold_kg": snapshot["sold_kg"],
