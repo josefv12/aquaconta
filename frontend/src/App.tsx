@@ -69,13 +69,42 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
-type BioflocHistory = { biometry_history:{id:string;measured_at:string;sample_count:string;sample_total_g:string;average_weight_g:string|null;quality_flag:string|null}[]; daily_operational_history:{date:string;feed_kg:string;feed_cost:string;biofloc_input_cost:string;feeding_events:number}[]; totals:{biometry_records:number;feeding_events:number;feed_quantity_kg:string;feed_cost:string;biofloc_input_cost:string}; data_quality:{biometry_records_same_day:number;note:string} }
+type BioflocHistory = { biometry_history:{id:string;measured_at:string;sample_count:string;sample_total_g:string;average_weight_g:string|null;quality_flag:string|null}[]; daily_operational_history:{date:string;feed_kg:string;feed_cost:string;biofloc_input_cost:string;cumulative_feed_cost:string;cumulative_biofloc_input_cost:string;feeding_events:number}[]; totals:{biometry_records:number;feeding_events:number;feed_quantity_kg:string;feed_cost:string;biofloc_input_cost:string}; data_quality:{biometry_records_same_day:number;note:string} }
 type BioflocProduction = { cycle_code:string; stocked_fish:number; mortality_count:number; harvested_fish:number; estimated_live_population:number; mortality_events:number; latest_biometry:{biometry_id:string;date:string;sample_count:string;sample_total_g:string;average_weight_g:string}|null; estimated_live_biomass_kg:string|null; accumulated_direct_cost:string; estimated_cost_per_live_kg:string|null; biomass_status:string; method_note:string }
 type BioflocCostTrace = { cycle_code:string; cost_components:{fingerling_cost:string;feed_cost:string;biofloc_input_cost:string;other_direct_cost:string;tank_cost_unallocated:string}; reconciliation:{source_snapshot_direct_cost:string;traced_inventory_issue_cost:string;difference:string;all_issue_movements:number;unlinked_issue_movements:number;cycle_trace_complete:boolean}; harvested_kg:string; sold_kg:string; cost_per_kg:string|null; movement_detail:{reference_type:string;product_name:string;unit:string;movement_count:number;quantity:string;source_cost:string}[] }
 type BioflocInventory = { items:{product_id:string;code:string|null;name:string|null;unit:string|null;purchased_quantity:string;purchased_value:string;consumed_quantity:string;consumed_value:string;on_hand_quantity:string;on_hand_value:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string} }
 type BioflocKardex = { items:{source_id:string;product_id:string;product_code:string|null;product_name:string|null;event_date:string|null;movement_type:string;reference_type:string|null;reference_id:string|null;source_cycle_id:string|null;quantity:string|null;unit:string|null;unit_cost:string|null;total_cost:string|null;running_quantity:string;running_value:string}[]; checks:{movement_count:number;unknown_types:number;unlinked_non_purchase:number;purchase_receipts:number}; limit:number }
 type BioflocValuation = { method:string; status:string; items:{product_id:string;name:string|null;unit:string|null;quantity:string;value:string;average_unit_cost:string}[]; totals:{purchased_value:string;consumed_value:string;on_hand_value:string}; issues:{movement_id:string;reason:string}[]; note:string }
 type BioflocStatus = { connected_configured: boolean; cycles_mirrored: number; cost_snapshots: number; cycles: BioflocCycle[]; source_records: { source_entity: string; total: number }[]; last_sync: { status: string; started_at: string; finished_at: string | null; records_read: number; records_written: number; error_summary: string | null } | null }
+
+function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
+  const biometric = (history?.biometry_history||[]).filter(x=>x.average_weight_g!==null && !x.quality_flag).slice().sort((a,b)=>new Date(a.measured_at).getTime()-new Date(b.measured_at).getTime())
+  const daily = history?.daily_operational_history||[]
+  const growthW=720,growthH=220,pad=34
+  const weights=biometric.map(x=>Number(x.average_weight_g||0))
+  const maxWeight=Math.max(1,...weights)*1.12
+  const growthPoints=biometric.map((item,index)=>{
+    const x=pad+(biometric.length<2?0:index*(growthW-pad*2)/(biometric.length-1))
+    const y=growthH-pad-(Number(item.average_weight_g||0)/maxWeight)*(growthH-pad*2)
+    return {x,y,item}
+  })
+  const growthPath=growthPoints.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+  const costs=daily.filter(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)>0)
+  const costW=720,costH=190,costPad=34
+  const maxCost=Math.max(1,...costs.map(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)))*1.1
+  const costPoints=costs.map((item,index)=>({x:costPad+(costs.length<2?0:index*(costW-costPad*2)/(costs.length-1)),y:costH-costPad-((Number(item.cumulative_feed_cost||0)+Number(item.cumulative_biofloc_input_cost||0))/maxCost)*(costH-costPad*2),item}))
+  const costPath=costPoints.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+  return <section className="panel"><div className="panel-heading"><div><h2>Evolución del cultivo</h2><p>Tendencias calculadas a partir de registros reales sincronizados.</p></div><span className="muted-tag">Sin proyecciones</span></div>
+    <div className="dashboard-grid">
+      <div><h3>Peso promedio por biometría</h3><p className="muted-tag">Se excluyen del trazado mediciones marcadas para revisión; permanecen en la tabla.</p>
+        {growthPoints.length>0?<><svg viewBox={'0 0 '+growthW+' '+growthH} role="img" aria-label="Gráfica de peso promedio por biometría" style={{width:'100%',height:'auto',overflow:'visible'}}><line x1={pad} y1={growthH-pad} x2={growthW-pad} y2={growthH-pad} stroke="currentColor" opacity=".2"/><line x1={pad} y1={pad} x2={pad} y2={growthH-pad} stroke="currentColor" opacity=".2"/><path d={growthPath} fill="none" stroke="#23845b" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{growthPoints.map((p,i)=><g key={p.item.id}><circle cx={p.x} cy={p.y} r="4.5" fill="#23845b"/><title>{new Date(p.item.measured_at).toLocaleDateString('es-CO',{timeZone:'UTC'})}: {Number(p.item.average_weight_g).toLocaleString('es-CO')} g</title></g>)}</svg><div className="legend"><span>{biometric.length} mediciones válidas</span><b>{Number(biometric[biometric.length-1].average_weight_g).toLocaleString('es-CO')} g último dato válido</b></div></>:<div className="empty-state">No hay suficientes biometrías válidas para graficar.</div>}
+      </div>
+      <div><h3>Costo operativo acumulado</h3><p className="muted-tag">Alimento e insumos Biofloc consumidos; no incluye alevinos.</p>
+        {costPoints.length>0?<><svg viewBox={'0 0 '+costW+' '+costH} role="img" aria-label="Gráfica de costos operativos acumulados" style={{width:'100%',height:'auto',overflow:'visible'}}><line x1={costPad} y1={costH-costPad} x2={costW-costPad} y2={costH-costPad} stroke="currentColor" opacity=".2"/><line x1={costPad} y1={costPad} x2={costPad} y2={costH-costPad} stroke="currentColor" opacity=".2"/><path d={costPath} fill="none" stroke="#b77935" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{costPoints.map((p,i)=><g key={p.item.date}><circle cx={p.x} cy={p.y} r="3.5" fill="#b77935"/><title>{p.item.date}: {money.format(Number(p.item.cumulative_feed_cost)+Number(p.item.cumulative_biofloc_input_cost))}</title></g>)}</svg><div className="legend"><span>{costPoints.length} días con consumos</span><b>{money.format(Number(costs[costs.length-1].cumulative_feed_cost)+Number(costs[costs.length-1].cumulative_biofloc_input_cost))} acumulado</b></div></>:<div className="empty-state">No hay consumos valorizados para graficar.</div>}
+      </div>
+    </div>
+  </section>
+}
 
 function BioflocIntegrationPage({token}:{token:string}) {
   const [data,setData]=useState<BioflocStatus|null>(null)
@@ -154,6 +183,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
         <div className="notice"><Activity size={17}/><span>Última biometría: {production?.latest_biometry?.date?new Date(production.latest_biometry.date).toLocaleString('es-CO'):'Sin registros'} · Peso promedio: {production?.latest_biometry?Number(production.latest_biometry.average_weight_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g':'—'} · Muestra: {production?.latest_biometry?.sample_count||'—'} peces.</span></div>
         <p className="muted-tag">Costo directo acumulado: {money.format(Number(production?.accumulated_direct_cost||0))}. El costo por kg vivo es un indicador provisional de gestión; no equivale al costo definitivo por kg cosechado. La biomasa es una estimación técnica, no una cosecha ni inventario contable definitivo. {production?.method_note||''}</p>
       </section>
+      <ProductionTrendCharts history={history}/>
       <section className="panel"><div className="panel-heading"><div><h2>Historial de crecimiento y operación</h2><p>Mediciones biométricas y consumo de alimento registrados en Biofloc.</p></div><span className="muted-tag">{history?.totals.biometry_records||0} biometrías</span></div>
         <div className="metric-grid">
           <Metric title="Muestras biométricas" value={String(history?.totals.biometry_records||0)} icon={<Activity/>} note="Registros originales" tone="blue"/>
