@@ -320,6 +320,32 @@ def biofloc_cycle_history(
         actual_weekly[week] = actual_weekly.get(week, Decimal("0")) + Decimal(str(row["quantity"] or 0))
     latest_feed_date = max((r["event_date"] for r in feed_rows if r["event_date"] is not None), default=None)
     elapsed_weeks = min(20, max(actual_weekly.keys(), default=0))
+    initial_weight_g = Decimal(str(lot_payload.get("peso_inicial_promedio_g") or 0))
+    initial_biomass_kg = stocked * initial_weight_g / Decimal("1000")
+    valid_biometrics = []
+    prior_weight = None
+    for item in biometric_history:
+        weight = item["average_weight_g"]
+        if weight is None:
+            continue
+        if prior_weight is not None and weight < prior_weight * Decimal("0.20"):
+            continue
+        valid_biometrics.append(item)
+        prior_weight = weight
+    latest_valid = valid_biometrics[-1] if valid_biometrics else None
+    latest_valid_weight = latest_valid["average_weight_g"] if latest_valid else None
+    current_population = max(Decimal("0"), stocked - Decimal(str(sum((Decimal(str(x["quantity"] or 0)) for x in []),Decimal("0")))))
+    mortality_total = db.execute(text("""
+        SELECT COALESCE(SUM(quantity),0) FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
+    """), params).scalar()
+    current_population = max(Decimal("0"), stocked - Decimal(str(mortality_total or 0)))
+    current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
+    feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
+    biomass_gain_kg = current_biomass_kg - initial_biomass_kg if current_biomass_kg is not None else None
+    apparent_fca = feed_total_kg / biomass_gain_kg if biomass_gain_kg and biomass_gain_kg > 0 else None
+    elapsed_days = (latest_feed_date - stocking_date).days if latest_feed_date and stocking_date else None
+    average_daily_gain_g = ((latest_valid_weight - initial_weight_g) / Decimal(str(elapsed_days))) if latest_valid_weight is not None and elapsed_days and elapsed_days > 0 else None
     weekly_comparison = []
     actual_cumulative = Decimal("0")
     planned_cumulative = Decimal("0")
@@ -349,6 +375,18 @@ def biofloc_cycle_history(
             "latest_feed_date": latest_feed_date.isoformat() if latest_feed_date else None,
             "planned_total_20_weeks_kg": sum((Decimal(str(x))*scale for x in weekly_reference),Decimal("0")),
             "weekly": weekly_comparison,
+        },
+        "production_efficiency_diagnostics": {
+            "initial_biomass_kg": initial_biomass_kg,
+            "latest_valid_average_weight_g": latest_valid_weight,
+            "estimated_live_population": current_population,
+            "estimated_live_biomass_kg": current_biomass_kg,
+            "feed_consumed_kg": feed_total_kg,
+            "estimated_biomass_gain_kg": biomass_gain_kg,
+            "apparent_fca": apparent_fca,
+            "average_daily_gain_g": average_daily_gain_g,
+            "elapsed_days_since_stocking": elapsed_days,
+            "interpretation": "FCA aparente no ajustada por biomasa de peces muertos ni alimento de mantenimiento. No es FCA técnica definitiva; requiere peso de mortalidad o biomasa retirada y validación de integridad de alimentación.",
         },
         "daily_operational_history": daily_series,
         "totals": {
