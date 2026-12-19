@@ -88,7 +88,7 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
     const y=growthH-pad-(Number(item.average_weight_g||0)/maxWeight)*(growthH-pad*2)
     return {x,y,item}
   })
-  const growthPath=growthPoints.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
+  const growthPath=growthPoints.map((p,index)=>(index?'L':'M')+p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ')
   const costs=daily.filter(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)>0)
   const costW=720,costH=190,costPad=34
   const maxCost=Math.max(1,...costs.map(x=>Number(x.cumulative_feed_cost||0)+Number(x.cumulative_biofloc_input_cost||0)))*1.1
