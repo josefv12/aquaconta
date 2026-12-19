@@ -343,7 +343,8 @@ def biofloc_cycle_history(
     feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
     biomass_gain_kg = current_biomass_kg - initial_biomass_kg if current_biomass_kg is not None else None
     apparent_fca = feed_total_kg / biomass_gain_kg if biomass_gain_kg and biomass_gain_kg > 0 else None
-    elapsed_days = (latest_feed_date - stocking_date).days if latest_feed_date and stocking_date else None
+    latest_biometry_date = _as_date(latest_valid["measured_at"]) if latest_valid and latest_valid.get("measured_at") else None
+    elapsed_days = (latest_biometry_date - stocking_date).days if latest_biometry_date and stocking_date else None
     average_daily_gain_g = ((latest_valid_weight - initial_weight_g) / Decimal(str(elapsed_days))) if latest_valid_weight is not None and elapsed_days and elapsed_days > 0 else None
     weekly_comparison = []
     actual_cumulative = Decimal("0")
