@@ -291,6 +291,13 @@ def biofloc_cycle_history(
         item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
         item["biofloc_input_cost"] += Decimal(str(row["amount"] or 0))
     daily_series = sorted(daily.values(), key=lambda x:x["date"])
+    cumulative_feed_cost = Decimal("0")
+    cumulative_biofloc_cost = Decimal("0")
+    for item in daily_series:
+        cumulative_feed_cost += item["feed_cost"]
+        cumulative_biofloc_cost += item["biofloc_input_cost"]
+        item["cumulative_feed_cost"] = cumulative_feed_cost
+        item["cumulative_biofloc_input_cost"] = cumulative_biofloc_cost
     return {
         "cycle_id": source_cycle_id,
         "biometry_history": biometric_history,
