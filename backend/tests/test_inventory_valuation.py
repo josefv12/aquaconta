@@ -2,6 +2,8 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+
 from app.api.integrations_biofloc import biofloc_inventory_valuation
 
 
@@ -41,24 +43,26 @@ def movement(source_id, movement_type, quantity, amount, *, unit="kg", product_u
         "movement_type_id": str(movement_type),
         "reference_type": None,
         "reference_id": None,
-        "quantity": Decimal(str(quantity)),
+        "quantity": Decimal(str(quantity)) if quantity is not None else None,
         "unit": unit,
-        "source_amount": Decimal(str(amount)),
+        "source_amount": Decimal(str(amount)) if amount is not None else None,
         "source_unit_cost": None,
     }
 
 
-def test_moving_weighted_average_revalues_issues_and_keeps_inventory_balance():
-    rows = [
-        movement(1, 1, 10, 100),
-        movement(2, 1, 10, 200),
-        movement(3, 2, 5, 999),
-    ]
-
-    result = biofloc_inventory_valuation(
+def value(rows):
+    return biofloc_inventory_valuation(
         ctx=SimpleNamespace(business_id="business-test"),
         db=FakeDB(rows),
     )
+
+
+def test_moving_weighted_average_revalues_issues_and_keeps_inventory_balance():
+    result = value([
+        movement(1, 1, 10, 100),
+        movement(2, 1, 10, 200),
+        movement(3, 2, 5, 999),
+    ])
 
     item = result["items"][0]
     assert result["status"] == "VALID"
@@ -72,10 +76,7 @@ def test_moving_weighted_average_revalues_issues_and_keeps_inventory_balance():
 
 
 def test_catalog_unit_mismatch_requires_review_and_skips_movement():
-    result = biofloc_inventory_valuation(
-        ctx=SimpleNamespace(business_id="business-test"),
-        db=FakeDB([movement(1, 1, 10, 100, unit="und", product_unit="kg")]),
-    )
+    result = value([movement(1, 1, 10, 100, unit="und", product_unit="kg")])
 
     assert result["status"] == "REQUIRES_REVIEW"
     assert result["items"] == []
@@ -83,16 +84,36 @@ def test_catalog_unit_mismatch_requires_review_and_skips_movement():
 
 
 def test_issue_greater_than_available_stock_requires_review():
-    rows = [
-        movement(1, 1, 2, 20),
-        movement(2, 2, 3, 30),
-    ]
-
-    result = biofloc_inventory_valuation(
-        ctx=SimpleNamespace(business_id="business-test"),
-        db=FakeDB(rows),
-    )
+    result = value([movement(1, 1, 2, 20), movement(2, 2, 3, 30)])
 
     assert result["status"] == "REQUIRES_REVIEW"
     assert result["items"][0]["quantity"] == Decimal("2")
     assert any("superior" in issue["reason"].lower() for issue in result["issues"])
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        (movement(1, 1, None, 100), "cantidad"),
+        (movement(1, 1, 0, 100), "cantidad"),
+        (movement(1, 1, 1, None), "costo"),
+        (movement(1, 1, 1, 0), "costo"),
+        (movement(1, 7, 1, 100), "tipo"),
+        (movement(1, 1, 1, 100, product_unit=None), "unidad"),
+    ],
+)
+def test_invalid_movement_fields_require_review(row, reason):
+    result = value([row])
+
+    assert result["status"] == "REQUIRES_REVIEW"
+    assert any(reason in issue["reason"].lower() for issue in result["issues"])
+
+
+def test_missing_product_requires_review():
+    row = movement(1, 1, 1, 100)
+    row["product_name"] = None
+
+    result = value([row])
+
+    assert result["status"] == "REQUIRES_REVIEW"
+    assert "catálogo" in result["issues"][0]["reason"].lower()
