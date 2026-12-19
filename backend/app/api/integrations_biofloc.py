@@ -291,6 +291,9 @@ def biofloc_cycle_history(
         item = daily.setdefault(day, {"date":day,"feed_kg":Decimal("0"),"feed_cost":Decimal("0"),"biofloc_input_cost":Decimal("0"),"feeding_events":0})
         item["biofloc_input_cost"] += Decimal(str(row["amount"] or 0))
     daily_series = sorted(daily.values(), key=lambda x:x["date"])
+    feed_dates = sorted({row["event_date"] for row in feed_rows if row["event_date"] is not None})
+    feed_days = len(feed_dates)
+    feed_date_span = (feed_dates[-1] - feed_dates[0]).days + 1 if len(feed_dates) >= 2 else feed_days
     cumulative_feed_cost = Decimal("0")
     cumulative_biofloc_cost = Decimal("0")
     for item in daily_series:
@@ -307,6 +310,9 @@ def biofloc_cycle_history(
             "feeding_events": len(feed_rows),
             "feed_quantity_kg": sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0")),
             "feed_cost": sum((Decimal(str(x["amount"] or 0)) for x in feed_rows),Decimal("0")),
+            "feed_days_with_records": feed_days,
+            "feed_date_span_days": feed_date_span,
+            "days_without_feed_record": max(0, feed_date_span - feed_days),
             "biofloc_input_cost": sum((Decimal(str(x["amount"] or 0)) for x in biofloc_issue_rows),Decimal("0")),
         },
         "data_quality": {
