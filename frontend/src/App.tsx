@@ -184,7 +184,6 @@ function BioflocIntegrationPage({token}:{token:string}) {
         {production?.source_estimated_months!==null&&production?.source_estimated_months!==undefined&&production.source_estimated_months!==5&&<div className="login-error account-alert">Diferencia de configuración: Biofloc reporta un ciclo estimado de {production.source_estimated_months} meses, mientras el plan de trabajo de AquaConta está definido en 20 semanas (aproximadamente 5 meses). No se modificó el dato de origen. Verifica y alinea la configuración del lote en Biofloc cuando corresponda.</div>}
         <p className="muted-tag">Costo directo acumulado: {money.format(Number(production?.accumulated_direct_cost||0))}. El costo por kg vivo es un indicador provisional de gestión; no equivale al costo definitivo por kg cosechado. La biomasa es una estimación técnica, no una cosecha ni inventario contable definitivo. {production?.method_note||''}</p>
       </section>
-      <ProductionTrendCharts history={history}/>
       <section className="panel"><div className="panel-heading"><div><h2>Indicadores de eficiencia productiva</h2><p>Diagnósticos calculados con biometría, siembra, mortalidad y alimentación registrada.</p></div><span className="muted-tag">Estimaciones</span></div>
         <div className="metric-grid">
           <Metric title="Ganancia diaria promedio" value={history?.production_efficiency_diagnostics.average_daily_gain_g!==null&&history?.production_efficiency_diagnostics.average_daily_gain_g!==undefined?Number(history.production_efficiency_diagnostics.average_daily_gain_g).toLocaleString('es-CO',{maximumFractionDigits:2})+' g/día':'Pendiente'} icon={<Activity/>} note="Desde peso inicial de siembra" tone="green"/>
@@ -193,6 +192,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
         </div>
         <p className="muted-tag">{history?.production_efficiency_diagnostics.interpretation||'Indicadores pendientes de datos suficientes.'}</p>
       </section>
+      <ProductionTrendCharts history={history}/>
       <section className="panel"><div className="panel-heading"><div><h2>Alimentación real frente al programa de referencia</h2><p>Comparación semanal desde la siembra, ajustada proporcionalmente a la población inicial.</p></div><span className="muted-tag">20 semanas · referencia</span></div>
         <div className="metric-grid">
           <Metric title="Población sembrada" value={Number(history?.feeding_plan_comparison.stocked_fish||0).toLocaleString('es-CO')} icon={<Fish/>} note="Lote actual" tone="blue"/>
