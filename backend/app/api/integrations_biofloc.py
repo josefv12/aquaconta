@@ -170,6 +170,7 @@ def biofloc_cycle_production(
         "mortality_events":mortalities["events"],"latest_biometry":latest,
         "biometry_history":history[:20],"estimated_live_biomass_kg":live_biomass,
         "accumulated_direct_cost":accumulated_cost,"estimated_cost_per_live_kg":estimated_cost_per_live_kg,
+        "source_estimated_months": int(lot_payload["meses_ciclo_estimado"]) if lot_payload.get("meses_ciclo_estimado") is not None else None,
         "biomass_status":"ESTIMATED" if latest else "NO_BIOMETRY",
         "method_note":"Biomasa estimada = población viva (siembra - mortalidades - peces cosechados) × peso promedio de la última biometría. No sustituye un pesaje de cosecha.",
     }
