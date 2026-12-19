@@ -91,7 +91,7 @@ function BioflocExpensesPage({token}:{token:string}) {
   useEffect(()=>{
     let active=true
     setLoading(true); setError("")
-    fetch(\`${API_URL}/integrations/biofloc/expenses\`,{headers:{Authorization:\`Bearer \${token}\`}})
+    fetch(`${API_URL}/integrations/biofloc/expenses`,{headers:{Authorization:`Bearer ${token}`}})
       .then(async response=>{const body=await response.json(); if(!response.ok) throw new Error(body.detail||"No fue posible consultar los gastos."); return body as BioflocExpenseResponse})
       .then(body=>{if(active)setData(body)})
       .catch(err=>{if(active)setError(err instanceof Error?err.message:"Error de conexión.")})
@@ -104,7 +104,7 @@ function BioflocExpensesPage({token}:{token:string}) {
     {loading?<section className="panel"><p>Consultando gastos sincronizados…</p></section>:error?<section className="panel"><div className="login-error">{error}</div></section>:data?<>
       <div className="notice"><Activity size={17}/><span>{data.allocation_note}</span></div>
       <section className="metric-grid">
-        <Metric title="Total de gastos" value={money.format(Number(data.totals.total))} icon={<Banknote/>} note={\`${data.totals.count} registros de Biofloc\`} tone="blue"/>
+        <Metric title="Total de gastos" value={money.format(Number(data.totals.total))} icon={<Banknote/>} note={`${data.totals.count} registros de Biofloc`} tone="blue"/>
         <Metric title="Costos directos de ciclos" value={money.format(Number(data.totals.direct_cycle))} icon={<Fish/>} note="Ya incluidos en costo del lote" tone="green"/>
         <Metric title="Pendiente por estanque" value={money.format(Number(data.totals.tank_pending))} icon={<Package/>} note="No distribuido entre ciclos" tone="orange"/>
         <Metric title="Gastos generales" value={money.format(Number(data.totals.general))} icon={<Wallet/>} note="Sin lote ni estanque" tone="purple"/>
