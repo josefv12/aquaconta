@@ -545,29 +545,55 @@ def biofloc_inventory_valuation(
     history = []
     issues = []
     for row in rows:
-        pid = str(row["product_id"])
+        pid_value = row["product_id"]
+        movement_id = str(row["source_id"])
+        movement_type = str(row["movement_type_id"] or "")
+        qty_value = row["quantity"]
+        amount_value = row["source_amount"]
+        unit = str(row["unit"]).strip() if row["unit"] else ""
+        if not pid_value or not str(pid_value).strip():
+            issues.append({"movement_id": movement_id, "reason": "Movimiento sin producto asociado."})
+            continue
+        pid = str(pid_value)
+        if not unit:
+            issues.append({"movement_id": movement_id, "reason": "Movimiento sin unidad de medida."})
+            continue
+        if qty_value is None or Decimal(str(qty_value)) <= 0:
+            issues.append({"movement_id": movement_id, "reason": "Cantidad ausente, cero o negativa."})
+            continue
+        qty = Decimal(str(qty_value))
+        if amount_value is None or Decimal(str(amount_value)) < 0:
+            issues.append({"movement_id": movement_id, "reason": "Costo de origen ausente o negativo."})
+            continue
+        source_amount = Decimal(str(amount_value))
+        if source_amount == 0:
+            issues.append({"movement_id": movement_id, "reason": "Costo de origen igual a cero; requiere revisión."})
+            continue
+        if movement_type not in {"1", "2"}:
+            issues.append({"movement_id": movement_id, "reason": "Tipo de movimiento no soportado."})
+            continue
+        if movement_type == "1" and not row["product_name"]:
+            issues.append({"movement_id": movement_id, "reason": "Entrada asociada a un producto que no existe en el catálogo sincronizado."})
+            continue
         state = states.setdefault(pid, {
             "product_id": pid, "code": row["product_code"], "name": row["product_name"],
-            "unit": row["unit"], "quantity": Decimal("0"), "value": Decimal("0"),
+            "unit": unit, "quantity": Decimal("0"), "value": Decimal("0"),
             "purchased_quantity": Decimal("0"), "purchased_value": Decimal("0"),
             "issued_quantity": Decimal("0"), "issued_value": Decimal("0"),
         })
-        qty = Decimal(str(row["quantity"] or 0))
-        source_amount = Decimal(str(row["source_amount"] or 0))
-        movement_type = str(row["movement_type_id"])
-        if qty < 0 or source_amount < 0:
-            issues.append({"movement_id": row["source_id"], "reason": "Cantidad o costo de origen negativo."})
+        if state["unit"] != unit:
+            issues.append({"movement_id": movement_id, "reason": "La unidad del movimiento no coincide con la unidad del producto."})
             continue
         if movement_type == "1":
             state["quantity"] += qty
             state["value"] += source_amount
             state["purchased_quantity"] += qty
             state["purchased_value"] += source_amount
-            average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
+            average = state["value"] / state["quantity"]
             calculated_amount = source_amount
-        elif movement_type == "2":
+        else:
             if qty > state["quantity"]:
-                issues.append({"movement_id": row["source_id"], "reason": "Salida superior a la existencia disponible."})
+                issues.append({"movement_id": movement_id, "reason": "Salida superior a la existencia disponible."})
                 continue
             average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
             calculated_amount = average * qty
@@ -575,11 +601,8 @@ def biofloc_inventory_valuation(
             state["value"] -= calculated_amount
             state["issued_quantity"] += qty
             state["issued_value"] += calculated_amount
-        else:
-            issues.append({"movement_id": row["source_id"], "reason": "Tipo de movimiento no soportado."})
-            continue
         history.append({
-            "source_id": row["source_id"], "product_id": pid, "product_name": state["name"],
+            "source_id": movement_id, "product_id": pid, "product_name": state["name"],
             "event_date": row["event_date"].isoformat() if row["event_date"] else None,
             "movement_type": "ENTRADA" if movement_type == "1" else "SALIDA",
             "reference_type": row["reference_type"], "reference_id": row["reference_id"],
@@ -591,9 +614,7 @@ def biofloc_inventory_valuation(
     items = []
     for state in states.values():
         avg = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
-        items.append({
-            **state, "average_unit_cost": avg,
-        })
+        items.append({**state, "average_unit_cost": avg})
     history.sort(key=lambda x: (x["event_date"] or "", int(x["source_id"])), reverse=True)
     return {
         "method": "MOVING_WEIGHTED_AVERAGE",
@@ -604,8 +625,9 @@ def biofloc_inventory_valuation(
             "consumed_value": sum((s["issued_value"] for s in states.values()), Decimal("0")),
             "on_hand_value": sum((s["value"] for s in states.values()), Decimal("0")),
         },
-        "note": "Cálculo informativo por promedio ponderado móvil sobre movimientos importados; no genera asientos ni modifica Biofloc.",
+        "note": "Cálculo informativo por promedio ponderado móvil sobre movimientos importados; no genera asientos ni modifica Biofloc. VALID solo indica que los movimientos procesados superaron las validaciones de integridad, no una auditoría contable externa.",
     }
+
 
 @router.get("/inventory/kardex", summary="Kardex detallado de movimientos de inventario")
 def biofloc_inventory_kardex(
