@@ -757,6 +757,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             "alimentaciones": _request_json("/api/v1/alimentaciones/", token=token),
             "acondicionamientos_biofloc": conditioning_rows,
             "movimientos_inventario": _request_json("/api/v1/movimientos-inventario/", token=token),
+            "categorias_gasto": _request_json("/api/v1/categorias-gasto/", token=token),
             "gastos": _request_json("/api/v1/gastos/", token=token),
             "cosechas": _request_json("/api/v1/cosechas/", token=token),
             "ventas": _request_json("/api/v1/ventas/", token=token),
