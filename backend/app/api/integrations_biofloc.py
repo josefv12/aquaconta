@@ -334,7 +334,6 @@ def biofloc_cycle_history(
         prior_weight = weight
     latest_valid = valid_biometrics[-1] if valid_biometrics else None
     latest_valid_weight = latest_valid["average_weight_g"] if latest_valid else None
-    current_population = max(Decimal("0"), stocked - Decimal(str(sum((Decimal(str(x["quantity"] or 0)) for x in []),Decimal("0")))))
     mortality_total = db.execute(text("""
         SELECT COALESCE(SUM(quantity),0) FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
