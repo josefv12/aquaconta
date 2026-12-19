@@ -302,9 +302,54 @@ def biofloc_cycle_history(
         cumulative_biofloc_cost += item["biofloc_input_cost"]
         item["cumulative_feed_cost"] = cumulative_feed_cost
         item["cumulative_biofloc_input_cost"] = cumulative_biofloc_cost
+    lot_row = db.execute(text("""
+        SELECT payload FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='lotes' AND source_id=:cycle_id
+    """), params).mappings().first()
+    lot_payload = lot_row["payload"] if lot_row and isinstance(lot_row["payload"],dict) else (json.loads(lot_row["payload"]) if lot_row else {})
+    stocked = Decimal(str(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0))
+    stocking_date = _as_date(lot_payload.get("fecha_siembra"))
+    weekly_reference = [14,20,28,34,34,37,41,45,53,60,73,75,77,79,80,82,84,85,87,88]
+    base_stock = Decimal("2570")
+    scale = stocked/base_stock if base_stock > 0 else Decimal("0")
+    actual_weekly = {}
+    for row in feed_rows:
+        if row["event_date"] is None or stocking_date is None:
+            continue
+        week = max(1, ((row["event_date"] - stocking_date).days // 7) + 1)
+        actual_weekly[week] = actual_weekly.get(week, Decimal("0")) + Decimal(str(row["quantity"] or 0))
+    latest_feed_date = max((r["event_date"] for r in feed_rows if r["event_date"] is not None), default=None)
+    elapsed_weeks = min(20, max(actual_weekly.keys(), default=0))
+    weekly_comparison = []
+    actual_cumulative = Decimal("0")
+    planned_cumulative = Decimal("0")
+    for week, base_kg in enumerate(weekly_reference, start=1):
+        planned = Decimal(str(base_kg))*scale
+        actual = actual_weekly.get(week, Decimal("0"))
+        actual_cumulative += actual
+        planned_cumulative += planned
+        if week <= elapsed_weeks:
+            weekly_comparison.append({
+                "week": week, "planned_feed_kg": planned,
+                "actual_feed_kg": actual,
+                "weekly_variance_kg": actual-planned,
+                "planned_cumulative_kg": planned_cumulative,
+                "actual_cumulative_kg": actual_cumulative,
+                "protein_percent": 45 if week <= 4 else (32 if week <= 10 else 28),
+            })
     return {
         "cycle_id": source_cycle_id,
         "biometry_history": biometric_history,
+        "feeding_plan_comparison": {
+            "basis": "Programa de referencia de 20 semanas escalado proporcionalmente a peces sembrados; requiere validación técnica de ración y biomasa.",
+            "stocked_fish": stocked,
+            "reference_stocked_fish": base_stock,
+            "scale_factor": scale,
+            "elapsed_weeks_with_feed": elapsed_weeks,
+            "latest_feed_date": latest_feed_date.isoformat() if latest_feed_date else None,
+            "planned_total_20_weeks_kg": sum((Decimal(str(x))*scale for x in weekly_reference),Decimal("0")),
+            "weekly": weekly_comparison,
+        },
         "daily_operational_history": daily_series,
         "totals": {
             "biometry_records": len(biometric_history),
