@@ -527,6 +527,7 @@ def biofloc_inventory_valuation(
     rows = db.execute(text("""
         SELECT m.source_id, m.payload->>'producto_id' AS product_id,
                p.payload->>'codigo' AS product_code, p.payload->>'nombre' AS product_name,
+               COALESCE(p.payload->>'unidad_comercial', p.payload->>'unidad', p.unit) AS product_unit,
                m.event_date, m.payload->>'fecha_hora' AS source_timestamp,
                m.payload->>'tipo_movimiento_id' AS movement_type_id,
                m.payload->>'referencia_tipo' AS reference_type,
@@ -572,8 +573,15 @@ def biofloc_inventory_valuation(
         if movement_type not in {"1", "2"}:
             issues.append({"movement_id": movement_id, "reason": "Tipo de movimiento no soportado."})
             continue
-        if movement_type == "1" and not row["product_name"]:
-            issues.append({"movement_id": movement_id, "reason": "Entrada asociada a un producto que no existe en el catálogo sincronizado."})
+        if not row["product_name"]:
+            issues.append({"movement_id": movement_id, "reason": "Movimiento asociado a un producto que no existe en el catálogo sincronizado."})
+            continue
+        product_unit = str(row["product_unit"]).strip() if row["product_unit"] else ""
+        if not product_unit:
+            issues.append({"movement_id": movement_id, "reason": "El producto del catálogo no tiene unidad de medida."})
+            continue
+        if unit != product_unit:
+            issues.append({"movement_id": movement_id, "reason": "La unidad del movimiento no coincide con la unidad del producto en el catálogo."})
             continue
         state = states.setdefault(pid, {
             "product_id": pid, "code": row["product_code"], "name": row["product_name"],
