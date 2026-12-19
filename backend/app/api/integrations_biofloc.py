@@ -334,10 +334,13 @@ def biofloc_cycle_history(
         prior_weight = weight
     latest_valid = valid_biometrics[-1] if valid_biometrics else None
     latest_valid_weight = latest_valid["average_weight_g"] if latest_valid else None
-    mortality_total = db.execute(text("""
-        SELECT COALESCE(SUM(quantity),0) FROM biofloc_source_records
+    mortality_rows = db.execute(text("""
+        SELECT source_id, event_date, quantity, payload->>'fecha_hora' AS occurred_at
+        FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='mortalidades' AND source_cycle_id=:cycle_id
-    """), params).scalar()
+        ORDER BY event_date, source_id::bigint
+    """), params).mappings().all()
+    mortality_total = sum((Decimal(str(row["quantity"] or 0)) for row in mortality_rows), Decimal("0"))
     harvested = db.execute(text("""
         SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
                                      NULLIF(payload->>'cantidad','')::numeric,0)),0)
@@ -345,10 +348,36 @@ def biofloc_cycle_history(
         WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
     """), params).scalar()
     harvested_fish = Decimal(str(harvested or 0))
-    current_population = max(Decimal("0"), stocked - Decimal(str(mortality_total or 0)) - harvested_fish)
+    current_population = max(Decimal("0"), stocked - mortality_total - harvested_fish)
     current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
+    mortality_biomass_estimated_kg = Decimal("0")
+    mortality_estimates = []
+    for mortality in mortality_rows:
+        mortality_date = _as_date(mortality["occurred_at"] or mortality["event_date"])
+        candidates = []
+        for biometric in valid_biometrics:
+            biometric_date = _as_date(biometric.get("measured_at"))
+            if mortality_date and biometric_date:
+                candidates.append((abs((biometric_date - mortality_date).days), biometric_date > mortality_date,
+                                   biometric_date, biometric))
+        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else None
+        reference_weight = nearest["average_weight_g"] if nearest else None
+        estimated_kg = (Decimal(str(mortality["quantity"] or 0)) * reference_weight / Decimal("1000")
+                        if reference_weight is not None else None)
+        if estimated_kg is not None:
+            mortality_biomass_estimated_kg += estimated_kg
+        mortality_estimates.append({
+            "mortality_id": mortality["source_id"],
+            "date": mortality_date.isoformat() if mortality_date else None,
+            "fish_count": Decimal(str(mortality["quantity"] or 0)),
+            "reference_biometry_date": _as_date(nearest.get("measured_at")).isoformat() if nearest and nearest.get("measured_at") else None,
+            "reference_average_weight_g": reference_weight,
+            "estimated_biomass_removed_kg": estimated_kg,
+            "estimate_timing": ("POSTERIOR" if nearest and _as_date(nearest.get("measured_at")) > mortality_date else "ANTERIOR_OR_SAME") if nearest and mortality_date else "UNKNOWN",
+        })
     feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
-    biomass_gain_kg = current_biomass_kg - initial_biomass_kg if current_biomass_kg is not None else None
+    biomass_gain_kg = (current_biomass_kg + mortality_biomass_estimated_kg - initial_biomass_kg
+                       if current_biomass_kg is not None else None)
     apparent_fca = feed_total_kg / biomass_gain_kg if biomass_gain_kg and biomass_gain_kg > 0 else None
     latest_biometry_date = _as_date(latest_valid["measured_at"]) if latest_valid and latest_valid.get("measured_at") else None
     elapsed_days = (latest_biometry_date - stocking_date).days if latest_biometry_date and stocking_date else None
@@ -390,11 +419,13 @@ def biofloc_cycle_history(
             "harvested_fish": harvested_fish,
             "estimated_live_biomass_kg": current_biomass_kg,
             "feed_consumed_kg": feed_total_kg,
+            "estimated_mortality_biomass_removed_kg": mortality_biomass_estimated_kg,
+            "mortality_biomass_estimates": mortality_estimates,
             "estimated_biomass_gain_kg": biomass_gain_kg,
             "apparent_fca": apparent_fca,
             "average_daily_gain_g": average_daily_gain_g,
             "elapsed_days_since_stocking": elapsed_days,
-            "interpretation": "FCA aparente no ajustada por biomasa de peces muertos ni alimento de mantenimiento. No es FCA técnica definitiva; requiere peso de mortalidad o biomasa retirada y validación de integridad de alimentación.",
+            "interpretation": "FCA aparente ajustada con biomasa de mortalidad estimada mediante la biometría temporalmente más cercana. Las estimaciones basadas en biometrías posteriores son retrospectivas; no equivalen a pesajes reales. No es FCA técnica definitiva y requiere validar alimentación, biomasa de cosecha y alimento de mantenimiento.",
         },
         "daily_operational_history": daily_series,
         "totals": {
