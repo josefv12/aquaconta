@@ -341,13 +341,15 @@ def biofloc_cycle_history(
         ORDER BY event_date, source_id::bigint
     """), params).mappings().all()
     mortality_total = sum((Decimal(str(row["quantity"] or 0)) for row in mortality_rows), Decimal("0"))
-    harvested = db.execute(text("""
+    harvest_totals = db.execute(text("""
         SELECT COALESCE(SUM(COALESCE(NULLIF(payload->>'cantidad_peces','')::numeric,
-                                     NULLIF(payload->>'cantidad','')::numeric,0)),0)
+                                     NULLIF(payload->>'cantidad','')::numeric,0)),0) AS fish,
+               COALESCE(SUM(NULLIF(payload->>'peso_total_kg','')::numeric),0) AS biomass_kg
         FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='cosechas' AND source_cycle_id=:cycle_id
-    """), params).scalar()
-    harvested_fish = Decimal(str(harvested or 0))
+    """), params).mappings().one()
+    harvested_fish = Decimal(str(harvest_totals["fish"] or 0))
+    harvested_biomass_kg = Decimal(str(harvest_totals["biomass_kg"] or 0))
     current_population = max(Decimal("0"), stocked - mortality_total - harvested_fish)
     current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
     mortality_biomass_estimated_kg = Decimal("0")
@@ -376,7 +378,7 @@ def biofloc_cycle_history(
             "estimate_timing": ("POSTERIOR" if nearest and _as_date(nearest.get("measured_at")) > mortality_date else "ANTERIOR_OR_SAME") if nearest and mortality_date else "UNKNOWN",
         })
     feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
-    biomass_gain_kg = (current_biomass_kg + mortality_biomass_estimated_kg - initial_biomass_kg
+    biomass_gain_kg = (current_biomass_kg + mortality_biomass_estimated_kg + harvested_biomass_kg - initial_biomass_kg
                        if current_biomass_kg is not None else None)
     apparent_fca = feed_total_kg / biomass_gain_kg if biomass_gain_kg and biomass_gain_kg > 0 else None
     latest_biometry_date = _as_date(latest_valid["measured_at"]) if latest_valid and latest_valid.get("measured_at") else None
@@ -417,6 +419,7 @@ def biofloc_cycle_history(
             "latest_valid_average_weight_g": latest_valid_weight,
             "estimated_live_population": current_population,
             "harvested_fish": harvested_fish,
+            "harvested_biomass_kg": harvested_biomass_kg,
             "estimated_live_biomass_kg": current_biomass_kg,
             "feed_consumed_kg": feed_total_kg,
             "estimated_mortality_biomass_removed_kg": mortality_biomass_estimated_kg,
