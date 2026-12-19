@@ -111,6 +111,66 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
 
 
 
+@router.get("/expenses", summary="Gastos sincronizados desde Biofloc")
+def biofloc_expenses(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(text("""
+        SELECT g.source_id, g.event_date, g.amount, g.source_cycle_id, g.source_tank_id,
+               g.payload, category.payload->>'nombre' AS category_name,
+               category.payload->>'activo' AS category_active
+        FROM biofloc_source_records g
+        LEFT JOIN biofloc_source_records category
+          ON category.business_id=g.business_id
+         AND category.source_entity='categorias_gasto'
+         AND category.source_id=g.payload->>'categoria_id'
+        WHERE g.business_id=:business_id AND g.source_entity='gastos'
+        ORDER BY g.event_date DESC NULLS LAST, g.source_id DESC
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+    items = []
+    totals = {"direct_cycle": Decimal("0"), "tank_pending": Decimal("0"), "general": Decimal("0")}
+    for row in rows:
+        payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+        amount = Decimal(str(row["amount"] or 0))
+        if row["source_cycle_id"] is not None:
+            destination = "CYCLE"
+            totals["direct_cycle"] += amount
+        elif row["source_tank_id"] is not None:
+            destination = "TANK_PENDING"
+            totals["tank_pending"] += amount
+        else:
+            destination = "GENERAL"
+            totals["general"] += amount
+        items.append({
+            "source_id": row["source_id"],
+            "date": row["event_date"].isoformat() if row["event_date"] else payload.get("fecha"),
+            "category_id": payload.get("categoria_id"),
+            "category_name": row["category_name"],
+            "category_active": row["category_active"],
+            "description": payload.get("descripcion"),
+            "amount": amount,
+            "provider": payload.get("proveedor"),
+            "observations": payload.get("observaciones"),
+            "source_cycle_id": row["source_cycle_id"],
+            "source_tank_id": row["source_tank_id"],
+            "destination": destination,
+            "source_system": "BIOFLOC",
+        })
+    return {
+        "items": items,
+        "totals": {
+            "direct_cycle": totals["direct_cycle"],
+            "tank_pending": totals["tank_pending"],
+            "general": totals["general"],
+            "total": sum(totals.values(), Decimal("0")),
+            "count": len(items),
+        },
+        "allocation_note": "Los gastos asociados a lote ya pertenecen al costo directo del ciclo. Los gastos de estanque y generales permanecen separados hasta una asignación manual. No se generan asientos contables.",
+    }
+
+
+
 @router.get("/cycles/{source_cycle_id}/production", summary="Biomasa viva y población estimada por ciclo")
 def biofloc_cycle_production(
     source_cycle_id: str,
