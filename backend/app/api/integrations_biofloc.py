@@ -351,8 +351,8 @@ def biofloc_cycle_cost_trace(
                COALESCE(SUM(amount),0) AS movement_cost
         FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='movimientos_inventario'
-          AND payload->>'tipo_movimiento_id'='2'
-    """), {"business_id": str(ctx.business_id)}).mappings().one()
+          AND payload->>'tipo_movimiento_id'='2' AND source_cycle_id=:cycle_id
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().one()
     by_type = {}
     for row in movements:
         key = row["reference_type"] or "SIN_CLASIFICAR"
