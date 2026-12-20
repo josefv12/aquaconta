@@ -1091,8 +1091,11 @@ def biofloc_cycle_financial(
         JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
         JOIN chart_of_accounts a ON a.business_id=jl.business_id AND a.id=jl.account_id
         WHERE jl.business_id=:business_id AND jl.production_cycle_id=:mirror_id
+          AND je.entry_date>=COALESCE(:stocking_date, DATE '1900-01-01')
+          AND je.entry_date<=CURRENT_DATE
           AND v.status='POSTED'
     """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
+           "stocking_date": cycle["stocking_date"],
            "month_start": month_start, "month_end": month_end}).mappings().one()
 
     monthly_operational = db.execute(text("""
