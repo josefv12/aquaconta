@@ -19,7 +19,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Caja y bancos, terceros, adjuntos de comprobantes y movimientos.
 - Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
 - Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos.
-- Obligaciones financieras, tabla de amortización mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados.
+- Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados.
 - Reversión controlada de comprobantes contabilizados mediante un nuevo asiento de signo contrario y referencia explícita; se bloquea si el comprobante está vinculado a cartera, préstamos o conciliaciones.
 - Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
 - Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
@@ -56,12 +56,12 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación registrada en este estado: 68 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
+- Última verificación registrada en este estado: 75 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- Confirmar que Render publique los commits más recientes del branch de trabajo.
+- Mantener verificada la publicación de los commits aprobados en Render y comprobar salud de API y web después de cada despliegue.
 - Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
 - Verificar los informes contra extractos y soportes externos reales.
 - Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
