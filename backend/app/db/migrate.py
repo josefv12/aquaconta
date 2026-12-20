@@ -32,7 +32,7 @@ def main() -> int:
                 if applied:
                     print(f"SKIP {version}: already recorded as {applied[0]}")
                     continue
-                name = path.stem[4:]
+                name = path.stem[len(version) + 1:]
                 print(f"APPLY {version}: {name}")
                 conn.execute(path.read_text(encoding="utf-8"))
                 conn.execute("INSERT INTO schema_migrations(version,name) VALUES (%s,%s)", (version, name))
