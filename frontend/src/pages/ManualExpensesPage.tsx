@@ -13,6 +13,13 @@ type Voucher = { id: string; voucher_number: number; voucher_type: string; descr
 const today = () => new Date().toLocaleDateString('en-CA')
 const monthName = (month: number) => ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'][month - 1] || String(month)
 const blankLine = (): ExpenseLine => ({ account_id: '', production_cycle_id: '', amount: '', memo: '' })
+const toCents = (value: string) => {
+  const normalized = value.trim()
+  if (!/^\\d+(\\.\\d{1,2})?$/.test(normalized)) return 0
+  const [whole, fraction = ''] = normalized.split('.')
+  return Number(whole) * 100 + Number((fraction + '00').slice(0, 2))
+}
+const centsToDecimal = (cents: number) => Math.floor(cents / 100) + '.' + String(cents % 100).padStart(2, '0')
 
 export default function ManualExpensesPage({ token }: { token: string }) {
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -34,7 +41,8 @@ export default function ManualExpensesPage({ token }: { token: string }) {
   const openPeriods = periods.filter(p => p.status === 'OPEN' || p.status === 'REOPENED')
   const costAccounts = accounts.filter(a => a.is_active && a.is_postable && (a.account_type === 'EXPENSE' || a.account_type === 'PRODUCTION_COST'))
   const cashAccounts = accounts.filter(a => a.is_active && a.is_postable && ['1101', '1102'].includes(a.code))
-  const total = lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
+  const totalCents = lines.reduce((sum, line) => sum + toCents(line.amount), 0)
+  const total = totalCents / 100
   const cycleNames = useMemo(() => new Map<string, string>(cycles.map(c => [c.id, c.cycle_code] as [string, string])), [cycles])
   const costAccountIds = useMemo(() => new Set(costAccounts.map(a => a.id)), [costAccounts])
   const recentExpenses = vouchers.filter(v => v.lines.some(line => Number(line.debit) > 0 && costAccountIds.has(line.account_id))).slice(0, 20)
@@ -87,11 +95,11 @@ export default function ManualExpensesPage({ token }: { token: string }) {
     setNotice('')
     try {
       if (!periodId || !cashAccountId) throw new Error('Selecciona un período abierto y una cuenta de caja o bancos.')
-      if (!lines.length || lines.some(line => !line.account_id || !(Number(line.amount) > 0))) throw new Error('Cada detalle debe tener una cuenta de gasto/costo y un valor mayor que cero.')
+      if (!lines.length || lines.some(line => !line.account_id || !(toCents(line.amount) > 0))) throw new Error('Cada detalle debe tener una cuenta de gasto/costo y un valor mayor que cero.')
       const debitLines = lines.map(line => ({
         account_id: line.account_id,
         production_cycle_id: line.production_cycle_id || null,
-        debit: Number(line.amount).toFixed(2),
+        debit: centsToDecimal(toCents(line.amount)),
         credit: '0.00',
         memo: line.memo.trim() || null
       }))
@@ -101,7 +109,7 @@ export default function ManualExpensesPage({ token }: { token: string }) {
         accounting_period_id: periodId,
         entry_date: entryDate,
         description: description.trim(),
-        lines: [...debitLines, { account_id: cashAccountId, production_cycle_id: null, debit: '0.00', credit: total.toFixed(2), memo: 'Salida de caja/bancos por gasto' }]
+        lines: [...debitLines, { account_id: cashAccountId, production_cycle_id: null, debit: '0.00', credit: centsToDecimal(totalCents), memo: 'Salida de caja/bancos por gasto' }]
       }
       const result = await request('/vouchers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       setNotice('Gasto registrado como comprobante en borrador #' + result.voucher_number + '. Revísalo y contabilízalo en Comprobantes.')
