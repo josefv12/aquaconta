@@ -108,7 +108,7 @@ def annual_close_readiness(
         .where(Voucher.business_id == ctx.business_id, AccountingPeriod.period_year == year, Voucher.status == "DRAFT")
     ) or 0
     accounts = db.execute(
-        select(ChartOfAccount.code, ChartOfAccount.name, ChartOfAccount.is_active, ChartOfAccount.is_postable)
+        select(ChartOfAccount.code, ChartOfAccount.name, ChartOfAccount.is_active, ChartOfAccount.is_postable, ChartOfAccount.account_type, ChartOfAccount.normal_balance)
         .where(ChartOfAccount.business_id == ctx.business_id, ChartOfAccount.code.in_(["3201", "3301"]))
     ).all()
     account_map = {row.code: row for row in accounts}
