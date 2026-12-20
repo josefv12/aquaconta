@@ -18,7 +18,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Indicadores de liquidez, endeudamiento y rentabilidad, con advertencias cuando faltan datos.
 - Caja y bancos, terceros, adjuntos de comprobantes y movimientos.
 - Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
-- Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos.
+- Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos, incluido el saldo inicial del extracto contra el mayor al día anterior al período.
 - Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados. La reclasificación contable de la porción corriente de la deuda sigue pendiente.
 - Reversión controlada de comprobantes contabilizados mediante un nuevo asiento de signo contrario y referencia explícita; se bloquea si el comprobante está vinculado a cartera, préstamos o conciliaciones.
 - Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
@@ -58,13 +58,13 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación CI del commit `f42c2e0`: backend y frontend aprobados; compilación backend, 98 pruebas backend, auditoría npm y build TypeScript/Vite completados correctamente. El commit intermedio `f05bd68` tuvo una prueba incorrecta que fue retirada; no forma parte del estado actual.
+- Última verificación CI del commit `b8a8610`: backend y frontend aprobados; compilación backend, 101 pruebas backend, auditoría npm y build TypeScript/Vite completados correctamente. Se añadieron pruebas para validar saldo inicial, movimientos y saldo final en conciliaciones bancarias.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
 - Mantener verificada la publicación de los commits aprobados en Render y comprobar salud de API y web después de cada despliegue.
-- Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
+- Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos; las pruebas unitarias no sustituyen esta validación.
 - Verificar los informes contra extractos y soportes externos reales.
 - Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
 - Validar el cierre anual con un ejercicio completo y autorizado, incluidos los comprobantes reales, la ecuación contable y el traslado de resultados.
