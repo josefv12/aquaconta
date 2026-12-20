@@ -35,6 +35,52 @@ def list_periods(
     ]
 
 
+
+from pydantic import BaseModel, Field, model_validator
+
+class AccountingPeriodCreate(BaseModel):
+    year: int = Field(ge=2000, le=2200)
+    month: int = Field(ge=1, le=12)
+
+
+@router.post("", status_code=201, summary="Crear período contable")
+def create_period(
+    payload: AccountingPeriodCreate,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.role not in WRITE_ROLES:
+        raise HTTPException(status_code=403, detail="No tienes permisos para crear períodos.")
+    existing = db.scalar(
+        select(AccountingPeriod).where(
+            AccountingPeriod.business_id == ctx.business_id,
+            AccountingPeriod.period_year == payload.year,
+            AccountingPeriod.period_month == payload.month,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="El período contable ya existe.")
+    period = AccountingPeriod(
+        business_id=ctx.business_id,
+        period_year=payload.year,
+        period_month=payload.month,
+        status="OPEN",
+    )
+    db.add(period)
+    try:
+        db.commit()
+        db.refresh(period)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No fue posible crear el período; verifica si ya existe.") from exc
+    return {
+        "id": str(period.id),
+        "year": period.period_year,
+        "month": period.period_month,
+        "status": period.status,
+        "message": "Período contable creado correctamente.",
+    }
+
 @router.post("/{period_id}/close", summary="Cerrar período contable")
 def close_period(
     period_id: UUID,
