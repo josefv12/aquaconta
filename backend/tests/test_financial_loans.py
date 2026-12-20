@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+import pytest
 from app.api.financial_loans import amortization_schedule, current_principal_portion
 
 def test_zero_interest_schedule_reconciles_to_principal():
@@ -58,3 +59,15 @@ def test_current_principal_portion_never_returns_negative_pending_principal():
         {"due_date": date(2027, 1, 1), "principal_due": Decimal("100.00"), "principal_paid": Decimal("125.00")},
     ]
     assert current_principal_portion(rows, date(2026, 12, 20)) == Decimal("0.00")
+
+
+def test_voucher_account_movement_uses_net_debit_or_credit():
+    from app.api.financial_loans import _account_movement
+    assert _account_movement(Decimal("1000.00"), Decimal("200.00"), "DEBIT") == Decimal("800.00")
+    assert _account_movement(Decimal("1000.00"), Decimal("200.00"), "CREDIT") == Decimal("-800.00")
+
+
+def test_voucher_account_movement_rejects_unknown_side():
+    from app.api.financial_loans import _account_movement
+    with pytest.raises(ValueError):
+        _account_movement(Decimal("100.00"), Decimal("0.00"), "BOTH")
