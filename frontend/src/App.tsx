@@ -410,7 +410,8 @@ function BioflocIntegrationPage({token}:{token:string}) {
       const result=await response.json()
       if(!response.ok)throw new Error(result.detail||'No se pudo consultar la integración.')
       setData(result as BioflocStatus)
-      const firstCycle=(result as BioflocStatus).cycles?.[0]
+      const availableCycles=(result as BioflocStatus).cycles||[]
+      const firstCycle=availableCycles.find(c=>String(c.status||'').toUpperCase()==='ACTIVO')||availableCycles[0]
       if(firstCycle){const cr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/cost-trace',{headers:{Authorization:'Bearer '+token}});const cv=await cr.json();if(!cr.ok)throw new Error(cv.detail||'No se pudo consultar la trazabilidad de costos.');setCostTrace(cv as BioflocCostTrace)}else setCostTrace(null)
       if(firstCycle){const pr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/production',{headers:{Authorization:'Bearer '+token}});const pv=await pr.json();if(!pr.ok)throw new Error(pv.detail||'No se pudo consultar biomasa y población.');setProduction(pv as BioflocProduction)}else setProduction(null)
       if(firstCycle){const hr=await fetch(API_URL+'/integrations/biofloc/cycles/'+firstCycle.source_cycle_id+'/history',{headers:{Authorization:'Bearer '+token}});const hv=await hr.json();if(!hr.ok)throw new Error(hv.detail||'No se pudo consultar el historial productivo.');setHistory(hv as BioflocHistory)}else setHistory(null)
