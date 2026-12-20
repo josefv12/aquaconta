@@ -206,6 +206,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         )
         assert portion_after_reclass.status_code == 200, portion_after_reclass.text
         assert portion_after_reclass.json()["ledger_reclassification_posted"] is True
+        repeated_reclassification = client.post(
+            f"/api/v1/financial-loans/current-portion/reclassify?as_of_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert repeated_reclassification.status_code == 201, repeated_reclassification.text
+        assert repeated_reclassification.json()["status"] == "NO_CHANGE"
 
         # A payment after reclassification can debit the current liability account 2103.
         second = loan_detail.json()["installments"][1]
