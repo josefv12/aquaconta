@@ -84,6 +84,27 @@ def post_voucher(voucher_id: UUID, ctx: AuthContext = Depends(get_auth_context),
         raise HTTPException(status_code=404, detail="Comprobante no encontrado.")
     if voucher.status != "DRAFT":
         raise HTTPException(status_code=409, detail="Solo se pueden contabilizar comprobantes en borrador.")
+    # Lock the period before posting. This serializes posting against period
+    # close/reopen and annual close, preventing a voucher from being posted
+    # after a concurrent close has already validated the draft count.
+    entry = db.scalar(
+        select(JournalEntry).where(
+            JournalEntry.business_id == ctx.business_id,
+            JournalEntry.voucher_id == voucher.id,
+        ).with_for_update()
+    )
+    if entry is None:
+        raise HTTPException(status_code=409, detail="El comprobante no tiene un asiento contable.")
+    period = db.scalar(
+        select(AccountingPeriod).where(
+            AccountingPeriod.business_id == ctx.business_id,
+            AccountingPeriod.id == entry.accounting_period_id,
+        ).with_for_update()
+    )
+    if period is None or period.status not in {"OPEN", "REOPENED"}:
+        raise HTTPException(status_code=409, detail="El período contable está cerrado o no disponible.")
+    if (entry.entry_date.year, entry.entry_date.month) != (period.period_year, period.period_month):
+        raise HTTPException(status_code=422, detail="La fecha del asiento no corresponde al período contable.")
     voucher.status = "POSTED"
     voucher.posted_at = datetime.now(timezone.utc)
     try:
