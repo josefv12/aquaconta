@@ -322,7 +322,7 @@ function CycleFinancialOverview({token}:{token:string}) {
         <Metric title="Costos contables acumulados" value={money.format(Number(view.accumulated.accounting_posted_cost))} icon={<BookOpen/>} note="Comprobantes contabilizados y vinculados" tone="orange"/>
         <Metric title="Ingresos contabilizados" value={money.format(Number(view.accumulated.accounting_posted_revenue))} icon={<ArrowDownLeft/>} note="Ingresos asociados al ciclo" tone="green"/>
         <Metric title="Resultado neto contable" value={money.format(Number(view.accumulated.accounting_net_result))} icon={<Activity/>} note="Ingresos menos costos contabilizados" tone={Number(view.accumulated.accounting_net_result)>=0?'green':'red'}/>
-        <Metric title="Margen neto" value={view.accumulated.accounting_net_margin_percent===null?'No calculable':view.accumulated.accounting_net_margin_percent.toLocaleString('es-CO')+'%'} icon={<Percent/>} note="Solo cuando hay ingresos contabilizados" tone="purple"/>
+        <Metric title="Margen neto" value={view.accumulated.accounting_net_margin_percent===null?'No calculable':view.accumulated.accounting_net_margin_percent.toLocaleString('es-CO')+'%'} icon={<ChartNoAxesCombined/>} note="Solo cuando hay ingresos contabilizados" tone="purple"/>
       </div>
       <div className="dashboard-grid">
         <section className="panel">
