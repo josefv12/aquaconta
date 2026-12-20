@@ -5,6 +5,7 @@ import { Plus, Trash2, RefreshCw, FileText, Paperclip, Download } from 'lucide-r
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 type Account = { id: string; code: string; name: string; is_postable: boolean; is_active: boolean }
 type Period = { id: string; year: number; month: number; status: string }
+type ThirdParty = { id: string; display_name: string; party_type: string; is_active: boolean }
 type Line = { account_id: string; debit: string; credit: string; memo: string }
 type Voucher = { id: string; voucher_number: number; voucher_type: string; description: string; status: string; entry_date: string; debit_total: string; credit_total: string; lines: Line[] }
 type VoucherDocument = { id: string; voucher_id: string; file_name: string; content_type: string; size_bytes: number; uploaded_at: string | null }
@@ -16,6 +17,9 @@ export default function VouchersPage({token}:{token:string}) {
   const [accounts,setAccounts]=useState<Account[]>([])
   const [periods,setPeriods]=useState<Period[]>([])
   const [vouchers,setVouchers]=useState<Voucher[]>([])
+  const [thirdParties,setThirdParties]=useState<ThirdParty[]>([])
+  const [voucherType,setVoucherType]=useState<'GENERAL'|'RECEIPT'|'PAYMENT'>('GENERAL')
+  const [thirdPartyId,setThirdPartyId]=useState('')
   const [periodId,setPeriodId]=useState('')
   const [entryDate,setEntryDate]=useState(new Date().toLocaleDateString('en-CA'))
   const [description,setDescription]=useState('')
@@ -38,8 +42,8 @@ export default function VouchersPage({token}:{token:string}) {
   async function load() {
     setLoading(true);setError('')
     try {
-      const [a,p,v]=await Promise.all([request('/accounts'),request('/periods'),request('/vouchers')])
-      setAccounts(a as Account[]);setPeriods(p as Period[]);setVouchers(v as Voucher[])
+      const [a,p,v,t]=await Promise.all([request('/accounts'),request('/periods'),request('/vouchers'),request('/third-parties')])
+      setAccounts(a as Account[]);setPeriods(p as Period[]);setVouchers(v as Voucher[]);setThirdParties(t as ThirdParty[])
       const active=(p as Period[]).find(x=>x.status==='OPEN'||x.status==='REOPENED')
       if(active&&!periodId)setPeriodId(active.id)
     } catch(err) {setError(err instanceof Error?err.message:'Error de conexión.')}
@@ -52,10 +56,10 @@ export default function VouchersPage({token}:{token:string}) {
   async function createVoucher(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();setSaving(true);setError('');setNotice('')
     try {
-      const payload={voucher_type:'GENERAL',accounting_period_id:periodId,entry_date:entryDate,description,lines:lines.map(line=>({account_id:line.account_id,debit:line.debit||'0.00',credit:line.credit||'0.00',memo:line.memo||null}))}
+      const payload={voucher_type:voucherType,third_party_id:thirdPartyId||null,accounting_period_id:periodId,entry_date:entryDate,description,lines:lines.map(line=>({account_id:line.account_id,debit:line.debit||'0.00',credit:line.credit||'0.00',memo:line.memo||null}))}
       await request('/vouchers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
       setNotice('Comprobante creado en borrador. Puedes revisarlo y contabilizarlo.')
-      setDescription('');setLines([blankLine(),blankLine()]);await load()
+      setDescription('');setLines([blankLine(),blankLine()]);setThirdPartyId('');setVoucherType('GENERAL');await load()
     } catch(err) {setError(err instanceof Error?err.message:'Error al crear comprobante.')}
     finally {setSaving(false)}
   }
@@ -109,7 +113,7 @@ export default function VouchersPage({token}:{token:string}) {
     {error&&<div className="login-error account-alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
     <section className="panel voucher-form-panel"><div className="panel-heading"><div><h2>Nuevo comprobante</h2><p>Débitos y créditos deben coincidir.</p></div><span className="muted-tag">Borrador</span></div>
       <form className="voucher-form" onSubmit={createVoucher}>
-        <div className="voucher-meta"><label>Periodo contable<select value={periodId} onChange={e=>setPeriodId(e.target.value)} required><option value="">Selecciona un periodo</option>{openPeriods.map(p=><option key={p.id} value={p.id}>{monthNames[p.month-1]} {p.year}</option>)}</select></label><label>Fecha<input type="date" value={entryDate} onChange={e=>setEntryDate(e.target.value)} required/></label></div>
+        <div className="voucher-meta"><label>Tipo de comprobante<select value={voucherType} onChange={e=>setVoucherType(e.target.value as 'GENERAL'|'RECEIPT'|'PAYMENT')}><option value="GENERAL">General · factura / causación</option><option value="RECEIPT">Recibo de caja · ingreso</option><option value="PAYMENT">Comprobante de egreso · pago</option></select></label><label>Tercero<select value={thirdPartyId} onChange={e=>setThirdPartyId(e.target.value)}><option value="">Sin tercero</option>{thirdParties.filter(p=>p.is_active).map(p=><option key={p.id} value={p.id}>{p.display_name} · {p.party_type==='CUSTOMER'?'Cliente':p.party_type==='SUPPLIER'?'Proveedor':p.party_type}</option>)}</select></label></div><div className="voucher-meta"><label>Periodo contable<select value={periodId} onChange={e=>setPeriodId(e.target.value)} required><option value="">Selecciona un periodo</option>{openPeriods.map(p=><option key={p.id} value={p.id}>{monthNames[p.month-1]} {p.year}</option>)}</select></label><label>Fecha<input type="date" value={entryDate} onChange={e=>setEntryDate(e.target.value)} required/></label></div>
         <label>Descripción<input value={description} onChange={e=>setDescription(e.target.value)} placeholder="Ej. Compra de alimento pagada" minLength={3} maxLength={1000} required/></label>
         <div className="voucher-lines-head"><b>Detalle contable</b><span>{lines.length} líneas</span></div>
         <div className="voucher-line-labels"><span>Cuenta</span><span>Débito (COP)</span><span>Crédito (COP)</span><span></span></div>
@@ -120,7 +124,7 @@ export default function VouchersPage({token}:{token:string}) {
       </form>
     </section>
     <section className="panel voucher-list-panel"><div className="panel-heading"><div><h2>Historial de comprobantes</h2><p>Los comprobantes contabilizados quedan protegidos contra edición.</p></div><button className="text-button" onClick={()=>void load()}><RefreshCw size={13}/> Actualizar</button></div>
-      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td><div className="voucher-actions">{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}<label className="text-button voucher-attach"><Paperclip size={13}/> {uploadingId===v.id?'Subiendo…':'Adjuntar'}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={uploadingId===v.id} onChange={e=>{const file=e.target.files?.[0];void uploadDocument(v.id,file);e.currentTarget.value=''}}/></label><button type="button" className="text-button" onClick={()=>void loadDocuments(v.id)}>Soportes</button></div>{documents[v.id]?.map(doc=><div className="voucher-document" key={doc.id}><span>{doc.file_name} · {(doc.size_bytes/1024).toFixed(0)} KB</span><button type="button" className="text-button" title="Descargar soporte" onClick={()=>void downloadDocument(v.id,doc.id)}><Download size={13}/></button></div>)}</td></tr>)}</tbody></table></div>}
+      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.voucher_type==='RECEIPT'?'Recibo':v.voucher_type==='PAYMENT'?'Egreso':v.voucher_type==='GENERAL'?'General':v.voucher_type}</td><td>{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td><div className="voucher-actions">{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}<label className="text-button voucher-attach"><Paperclip size={13}/> {uploadingId===v.id?'Subiendo…':'Adjuntar'}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={uploadingId===v.id} onChange={e=>{const file=e.target.files?.[0];void uploadDocument(v.id,file);e.currentTarget.value=''}}/></label><button type="button" className="text-button" onClick={()=>void loadDocuments(v.id)}>Soportes</button></div>{documents[v.id]?.map(doc=><div className="voucher-document" key={doc.id}><span>{doc.file_name} · {(doc.size_bytes/1024).toFixed(0)} KB</span><button type="button" className="text-button" title="Descargar soporte" onClick={()=>void downloadDocument(v.id,doc.id)}><Download size={13}/></button></div>)}</td></tr>)}</tbody></table></div>}
     </section>
   </>
 }
