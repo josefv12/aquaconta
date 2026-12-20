@@ -28,6 +28,11 @@ def profit_loss_amount(account_type: str, debit: Decimal, credit: Decimal) -> De
     return credit - debit if account_type == "REVENUE" else debit - credit
 
 
+def balance_sheet_amount(account_type: str, debit: Decimal, credit: Decimal) -> Decimal:
+    """Return presentation sign by balance-sheet class, including contra accounts."""
+    return debit - credit if account_type == "ASSET" else credit - debit
+
+
 def posted_lines_query(business_id: UUID):
     return (
         select(
@@ -378,11 +383,7 @@ def balance_sheet(
     current_result = Decimal("0.00")
     for row in rows:
         debit, credit = Decimal(row.debit), Decimal(row.credit)
-        signed = debit - credit if row.normal_balance == "D" else credit - debit
-        # Las cuentas de retiros del propietario tienen saldo débito,
-        # pero reducen el patrimonio; se presentan con signo contrario.
-        if row.account_type == "EQUITY" and row.normal_balance == "D":
-            signed = -signed
+        signed = balance_sheet_amount(row.account_type, debit, credit)
         if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
             if row.entry_date >= year_start:
                 current_result += (
@@ -597,9 +598,7 @@ def financial_indicators(
     balances: dict[str, dict] = {}
     for row in balance_rows:
         debit, credit = Decimal(row.debit), Decimal(row.credit)
-        balance = debit - credit if row.normal_balance == "D" else credit - debit
-        if row.account_type == "EQUITY" and row.normal_balance == "D":
-            balance = -balance
+        balance = balance_sheet_amount(row.account_type, debit, credit)
         key = str(row.account_id)
         if key not in balances:
             balances[key] = {
