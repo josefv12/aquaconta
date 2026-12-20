@@ -40,7 +40,7 @@ def get_cash_accounts(
             JournalEntryLine.business_id == ctx.business_id,
             JournalEntryLine.account_id.in_(account_ids),
             Voucher.business_id == ctx.business_id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
         .order_by(JournalEntry.entry_date.desc(), Voucher.voucher_number.desc(), JournalEntryLine.line_number)
         .limit(250)
@@ -60,7 +60,7 @@ def get_cash_accounts(
             JournalEntryLine.business_id == ctx.business_id,
             JournalEntryLine.account_id.in_(account_ids),
             Voucher.business_id == ctx.business_id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
     ).all()
     for account_id, debit, credit in totals:
