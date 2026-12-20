@@ -9,6 +9,7 @@ from sqlalchemy import text
 from app.core.config import settings
 from app.db.session import engine
 from app.main import app
+from app.api import integrations_biofloc
 
 
 def _today():
@@ -41,7 +42,7 @@ def _posted_voucher(client, headers, period_id, entry_date, accounts, lines, des
     return voucher_id
 
 
-def test_authenticated_accounting_workflows_end_to_end():
+def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
     assert settings.bootstrap_secret and len(settings.bootstrap_secret) >= 32
     assert settings.jwt_secret_key and len(settings.jwt_secret_key) >= 32
     today = _today()
@@ -251,6 +252,97 @@ def test_authenticated_accounting_workflows_end_to_end():
         assert readiness.status_code == 200, readiness.text
         assert readiness.json()["ready"] is False
         assert readiness.json()["blockers"]  # Year is not closed; no synthetic annual close is posted.
+
+        # Biofloc sync: complete snapshots, tombstones, reappearance and idempotency.
+        lot = {
+            "id": 501, "codigo": "LT-E2E-501", "estanque_id": 12,
+            "estado": {"nombre": "ACTIVO"}, "fecha_siembra": today.isoformat(),
+            "fecha_cierre": None, "cantidad_sembrada": 1000,
+        }
+        product = {
+            "producto_id": 91, "codigo": "AL-001", "nombre": "Alimento",
+            "unidad": "kg", "unidad_comercial": "kg", "stock_minimo": "10",
+        }
+        expense = {
+            "id": 701, "lote_id": 501, "estanque_id": 12,
+            "fecha": today.isoformat(), "valor": "150.00",
+            "descripcion": "Alimento de prueba",
+        }
+        source_lists = {
+            "/api/v1/biometrias/": [],
+            "/api/v1/mortalidades/": [],
+            "/api/v1/compras/": [],
+            "/api/v1/aplicaciones-biofloc/": [],
+            "/api/v1/alimentaciones/": [],
+            "/api/v1/movimientos-inventario/": [],
+            "/api/v1/categorias-gasto/": [],
+            "/api/v1/gastos/": [expense],
+            "/api/v1/cosechas/": [],
+            "/api/v1/ventas/": [],
+        }
+        monkeypatch.setattr(integrations_biofloc, "_login", lambda: "synthetic-source-token")
+
+        def fake_source_request(path, token=None, body=None):
+            if path == "/api/v1/lotes/":
+                return [lot]
+            if path == "/api/v1/productos/stock":
+                return [product]
+            if path == "/api/v1/acondicionamientos-biofloc-estanque/lote/501":
+                return []
+            if path == "/api/v1/lotes/501/costos":
+                return {
+                    "costo_directo_lote": "150.00", "alevinos": "0.00",
+                    "alimento": "150.00", "biofloc_insumos": "0.00",
+                    "otros_costos_directos": "0.00", "costos_estanque_no_asignados": "0.00",
+                    "kg_cosechados": "0.00", "kg_vendidos": "0.00",
+                    "costo_por_kg": None, "costo_ventas_estimado": "0.00",
+                }
+            return source_lists.get(path, [])
+
+        monkeypatch.setattr(integrations_biofloc, "_request_json", fake_source_request)
+        voucher_count_before = engine.connect().execute(
+            text("SELECT COUNT(*) FROM accounting_vouchers")
+        ).scalar_one()
+        first_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
+        assert first_sync.status_code == 200, first_sync.text
+        assert first_sync.json()["status"] == "SUCCEEDED"
+        first_count = engine.connect().execute(
+            text("SELECT COUNT(*) FROM biofloc_source_records")
+        ).scalar_one()
+        assert first_count == 3
+        assert engine.connect().execute(
+            text("SELECT COUNT(*) FROM biofloc_cycle_cost_snapshots")
+        ).scalar_one() == 1
+
+        # A complete second snapshot that omits a previously known source row
+        # marks it missing without deleting its historical mirror.
+        source_lists["/api/v1/gastos/"] = []
+        second_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
+        assert second_sync.status_code == 200, second_sync.text
+        missing = engine.connect().execute(text("""
+            SELECT source_missing_since FROM biofloc_source_records
+            WHERE source_entity='gastos' AND source_id='701'
+        """)).scalar_one()
+        assert missing is not None
+        assert engine.connect().execute(
+            text("SELECT COUNT(*) FROM biofloc_source_records")
+        ).scalar_one() == first_count
+
+        # Reappearance clears the tombstone and does not duplicate the source row.
+        source_lists["/api/v1/gastos/"] = [expense]
+        third_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
+        assert third_sync.status_code == 200, third_sync.text
+        restored = engine.connect().execute(text("""
+            SELECT source_missing_since FROM biofloc_source_records
+            WHERE source_entity='gastos' AND source_id='701'
+        """)).scalar_one()
+        assert restored is None
+        assert engine.connect().execute(
+            text("SELECT COUNT(*) FROM biofloc_source_records")
+        ).scalar_one() == first_count
+        assert engine.connect().execute(
+            text("SELECT COUNT(*) FROM accounting_vouchers")
+        ).scalar_one() == voucher_count_before
 
     # The CI database is disposable; leave it clean for any subsequent tests.
     with engine.begin() as connection:
