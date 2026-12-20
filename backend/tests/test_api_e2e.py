@@ -152,6 +152,37 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         }, headers=headers)
         assert lender.status_code == 201, lender.text
         lender_id = lender.json()["id"]
+        purchase = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("5301", "300.00", "0", "Compra a crédito"),
+             ("2101", "0", "300.00", "Cuenta por pagar")],
+            "Compra a crédito E2E", "GENERAL", lender_id,
+        )
+        payable = client.post("/api/v1/financial-documents", json={
+            "kind": "PAYABLE", "third_party_id": lender_id,
+            "source_voucher_id": purchase, "document_number": "CC-E2E-001",
+            "issue_date": today.isoformat(), "due_date": (today + timedelta(days=15)).isoformat(),
+            "original_amount": "300.00",
+        }, headers=headers)
+        assert payable.status_code == 201, payable.text
+        payable_id = payable.json()["id"]
+        payable_payment_voucher = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("2101", "300.00", "0", "Pago proveedor"),
+             ("1101", "0", "300.00", "Salida de caja")],
+            "Pago proveedor E2E", "PAYMENT", lender_id,
+        )
+        payable_application = client.post(
+            f"/api/v1/financial-documents/{payable_id}/applications",
+            json={"payment_voucher_id": payable_payment_voucher, "amount": "300.00",
+                  "memo": "Pago total proveedor E2E"},
+            headers=headers,
+        )
+        assert payable_application.status_code == 201, payable_application.text
+        payables = client.get("/api/v1/financial-documents?kind=PAYABLE", headers=headers)
+        assert payables.status_code == 200, payables.text
+        assert payables.json()["items"][0]["outstanding_amount"] == "0.00"
+
         disbursement = _posted_voucher(
             client, headers, period_id, today, accounts,
             [("1102", "1200.00", "0", "Desembolso"), ("2201", "0", "1200.00", "Obligación")],
