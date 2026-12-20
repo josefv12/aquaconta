@@ -14,7 +14,7 @@ El ejecutor usa un advisory lock transaccional, rechaza versiones duplicadas y r
 
 ## Historial versionado
 
-001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 009a registro de terceros (necesario antes de 010); 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 integridad de coincidencias bancarias por empresa; 013 presupuestos; 014 obligaciones financieras y amortización; 015 reversos contables; 016 restricción única para aplicaciones de cuotas; 017 elimina el índice redundante de 016; 018 metadatos de soportes adjuntos a comprobantes; 019 fecha estimada de cosecha espejada desde Biofloc; 020 rate limiting distribuido de autenticación por hash de correo en PostgreSQL; 021 tombstones para registros espejo ausentes en snapshots completos de Biofloc.
+001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 009a registro de terceros (necesario antes de 010); 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 integridad de coincidencias bancarias por empresa; 013 presupuestos; 014 obligaciones financieras y amortización; 015 reversos contables; 016 restricción única para aplicaciones de cuotas; 017 elimina el índice redundante de 016; 018 metadatos de soportes adjuntos a comprobantes; 019 fecha estimada de cosecha espejada desde Biofloc; 020 rate limiting distribuido de autenticación por hash de correo en PostgreSQL; 021 tombstones para registros espejo ausentes en snapshots completos de Biofloc; 022 metadatos de tercero y referencia externa en comprobantes.
 
 Las versiones suplementarias con sufijo, como `009a`, se ordenan entre `009` y `010`. La creación de períodos mensuales y el cierre anual se implementan en la API y no requieren una migración adicional. El cierre anual genera un comprobante contable inmutable y cierra diciembre en la misma transacción; verificar previamente el endpoint de disponibilidad y no ejecutarlo en producción sin respaldo y revisión del ejercicio.
 
@@ -22,7 +22,7 @@ Las versiones suplementarias con sufijo, como `009a`, se ordenan entre `009` y `
 
 Las migraciones suplementarias `009a`, `018` y `019` fueron aplicadas en una sola transacción a la rama principal de Neon después de crear el respaldo `aquaconta-preprod-backup-20261220` (`br-hidden-hat-aw29crb8`). La verificación posterior confirmó 20 versiones registradas (001–019, incluyendo 009a), las restricciones e índices de terceros y soportes, y la columna `production_cycles_mirror.estimated_harvest_date`.
 
-Los registros contables y los 706 registros espejo observados se conservaron. No se crearon asientos, pagos, préstamos, conciliaciones ni cierres ficticios. La tabla de soportes conservó sus dos filas existentes. La aplicación de estas migraciones no equivale a una certificación contable ni sustituye las pruebas E2E autenticadas.
+Los registros contables y los 706 registros espejo observados se conservaron. No se crearon asientos, pagos, préstamos, conciliaciones ni cierres ficticios. La tabla de soportes conservó sus dos filas existentes. La migración 022 completa la cadena reproducible para `third_party_id` y `external_reference` de comprobantes, columnas requeridas por el modelo y que estaban presentes en el entorno productivo pero faltaban en el bootstrap limpio. La aplicación de estas migraciones no equivale a una certificación contable ni sustituye las pruebas E2E autenticadas.
 
 ## Reglas de integración Biofloc
 
