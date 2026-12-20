@@ -7,12 +7,39 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/aquaconta
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: aquaconta
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d aquaconta"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt pytest
+      - name: Bootstrap PostgreSQL schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for migration in 001_initial_core.sql 002_accounting_integrity.sql 003_authentication.sql 004_posted_entry_immutability.sql 005_migration_tracking.sql; do
+            psql -h localhost -U postgres -d aquaconta -v ON_ERROR_STOP=1 -f "backend/migrations/$migration"
+          done
+      - name: Apply remaining versioned migrations
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/aquaconta
+        run: PYTHONPATH=backend python -m app.db.migrate
       - run: python -m compileall -q backend/app
       - run: PYTHONPATH=backend pytest -q backend/tests
   frontend:
