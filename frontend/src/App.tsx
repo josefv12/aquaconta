@@ -271,9 +271,9 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
 type CycleFinancialView = {
   cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null;estimated_harvest_date:string|null}
   month:string
-  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};cost_snapshot_at:string|null}
-  monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string}
-  projected:{status:string;active_cycle_budget_remaining:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;estimated_harvest_date:string|null;harvest_target_date:string|null;complete_through_harvest:boolean;note:string}
+  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_cost_of_sales:string;accounting_production_cost:string;accounting_operating_expenses:string;accounting_gross_profit:string;accounting_gross_margin_percent:number|null;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null;break_even_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};cost_snapshot_at:string|null}
+  monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_net_result:string}
+  projected:{status:string;active_cycle_budget_remaining:string;projected_total_cost_at_harvest:string|null;projection_basis:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;estimated_harvest_date:string|null;harvest_target_date:string|null;complete_through_harvest:boolean;note:string}
 }
 function CycleFinancialOverview({token}:{token:string}) {
   const [cycles,setCycles]=useState<BioflocCycle[]>([])
@@ -321,6 +321,8 @@ function CycleFinancialOverview({token}:{token:string}) {
         <Metric title="Costo operativo acumulado" value={money.format(Number(view.accumulated.biofloc_direct_cost))} icon={<Package/>} note="Costo directo informado por Biofloc" tone="blue"/>
         <Metric title="Costos contables acumulados" value={money.format(Number(view.accumulated.accounting_posted_cost))} icon={<BookOpen/>} note="Comprobantes contabilizados y vinculados" tone="orange"/>
         <Metric title="Ingresos contabilizados" value={money.format(Number(view.accumulated.accounting_posted_revenue))} icon={<ArrowDownLeft/>} note="Ingresos asociados al ciclo" tone="green"/>
+        <Metric title="Resultado neto contable" value={money.format(Number(view.accumulated.accounting_net_result))} note="Ingresos menos costos contabilizados" tone={Number(view.accumulated.accounting_net_result)>=0?'green':'red'}/>
+        <Metric title="Margen neto" value={view.accumulated.accounting_net_margin_percent===null?'No calculable':view.accumulated.accounting_net_margin_percent.toLocaleString('es-CO')+'%'} note="Solo cuando hay ingresos contabilizados" tone="purple"/>
       </div>
       <div className="dashboard-grid">
         <section className="panel">
@@ -332,7 +334,7 @@ function CycleFinancialOverview({token}:{token:string}) {
             <div><span>Otros costos directos</span><b>{money.format(Number(view.accumulated.cost_components.other_direct))}</b></div>
             <div><span>Costos de estanque sin asignar</span><b>{money.format(Number(view.accumulated.cost_components.tank_unallocated))}</b></div>
           </div>
-          <p className="cash-note">Cosechado: {view.accumulated.harvested_kg===null?'Sin dato':Number(view.accumulated.harvested_kg).toLocaleString('es-CO')+' kg'} · Vendido: {view.accumulated.sold_kg===null?'Sin dato':Number(view.accumulated.sold_kg).toLocaleString('es-CO')+' kg'} · Costo/kg: {view.accumulated.cost_per_kg===null?'No calculable':money.format(Number(view.accumulated.cost_per_kg))}</p>
+          <p className="cash-note">Cosechado: {view.accumulated.harvested_kg===null?'Sin dato':Number(view.accumulated.harvested_kg).toLocaleString('es-CO')+' kg'} · Vendido: {view.accumulated.sold_kg===null?'Sin dato':Number(view.accumulated.sold_kg).toLocaleString('es-CO')+' kg'} · Costo/kg Biofloc: {view.accumulated.cost_per_kg===null?'No calculable':money.format(Number(view.accumulated.cost_per_kg))} · Costo contable/kg vendido: {view.accumulated.accounting_cost_per_kg_sold===null?'No calculable':money.format(Number(view.accumulated.accounting_cost_per_kg_sold))} · Ingreso de equilibrio contable: {money.format(Number(view.accumulated.break_even_revenue))}</p>
         </section>
         <section className="panel">
           <div className="panel-heading"><div><h3>Mes seleccionado</h3><p>{view.month}</p></div></div>
@@ -340,14 +342,14 @@ function CycleFinancialOverview({token}:{token:string}) {
             <div><span>Consumo de inventario Biofloc</span><b>{money.format(Number(view.monthly.biofloc_inventory_consumption))}</b></div>
             <div><span>Movimientos de consumo</span><b>{view.monthly.biofloc_issue_movements}</b></div>
             <div><span>Costos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_cost))}</b></div>
-            <div><span>Ingresos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_revenue))}</b></div>
+            <div><span>Ingresos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_revenue))}</b></div><div><span>Resultado contable del mes</span><b>{money.format(Number(view.monthly.accounting_net_result))}</b></div>
           </div>
         </section>
       </div>
       <section className="panel">
         <div className="panel-heading"><div><h3>Proyección hasta cosecha</h3><p>Presupuesto activo asignado directamente a este ciclo.</p></div><span className="muted-tag">{view.projected.status==='BUDGET_AVAILABLE'?'Con presupuesto':'Sin presupuesto'}</span></div>
         <div className="dashboard-period-summary">
-          <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div>
+          <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div><div><span>Costo total proyectado a cosecha</span><b>{view.projected.projected_total_cost_at_harvest===null?'No calculable: cobertura incompleta':money.format(Number(view.projected.projected_total_cost_at_harvest))}</b></div>
           <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
           <div><span>Cosecha objetivo AquaConta (20 semanas)</span><b>{view.projected.harvest_target_date||'Sin fecha de siembra'}</b></div>
           <div><span>Estimación de Biofloc (6 meses)</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
@@ -355,10 +357,33 @@ function CycleFinancialOverview({token}:{token:string}) {
           <div><span>Cobertura presupuestal hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
         </div>
         {!view.projected.budgets.length?<div className="empty-state"><b>No hay presupuesto activo para este ciclo.</b><span>Registra un presupuesto y asigna sus rubros al ciclo en el módulo Presupuestos. No se estiman gastos futuros sin una base aprobada.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Presupuesto</th><th>Periodo</th><th>Planeado</th><th>Ejecutado contable</th><th>Saldo</th></tr></thead><tbody>{view.projected.budgets.map((b,i)=><tr key={b.name+i}><td>{b.name}</td><td>{b.period_start} – {b.period_end}</td><td>{money.format(Number(b.planned_amount))}</td><td>{money.format(Number(b.actual_posted))}</td><td>{money.format(Number(b.remaining))}</td></tr>)}</tbody></table></div>}
-        <p className="cash-note">{view.projected.note}</p>
+        <p className="cash-note">{view.projected.note} {view.projected.projection_basis}</p>
       </section>
     </>}
   </section>
+}
+
+type CycleComparisonRow={cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null;biofloc_direct_cost:string|null;harvested_kg:string|null;sold_kg:string|null;biofloc_cost_per_kg:string|null;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_gross_profit:string;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null}
+function CycleComparison({token}:{token:string}){
+ const [rows,setRows]=useState<CycleComparisonRow[]>([])
+ const [loading,setLoading]=useState(true)
+ const [error,setError]=useState('')
+ useEffect(()=>{
+  let cancelled=false
+  async function load(){
+   setLoading(true);setError('')
+   try{
+    const response=await fetch(API_URL+'/integrations/biofloc/cycles/comparison',{headers:{Authorization:'Bearer '+token}})
+    const body=await response.json()
+    if(!response.ok)throw new Error(body.detail||'No se pudo comparar los ciclos.')
+    if(!cancelled)setRows(body.cycles||[])
+   }catch(e){if(!cancelled)setError(e instanceof Error?e.message:'Error comparando ciclos.')}
+   finally{if(!cancelled)setLoading(false)}
+  }
+  void load()
+  return ()=>{cancelled=true}
+ },[token])
+ return <section className="panel"><div className="panel-heading"><div><h2>Comparativo histórico de ciclos</h2><p>Costos operativos espejo y resultados contables por ciclo, sin sumarlos entre sí.</p></div></div>{error&&<div className="login-error account-alert">{error}</div>}{loading?<div className="table-empty">Comparando ciclos…</div>:!rows.length?<div className="empty-state"><b>No hay ciclos para comparar</b><span>Sincroniza BIOFLOC ERP para construir el historial productivo.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Ciclo</th><th>Estado</th><th>Costo Biofloc</th><th>Kg cosechados</th><th>Kg vendidos</th><th>Costo Biofloc/kg</th><th>Costo contable</th><th>Ingresos</th><th>Resultado neto</th><th>Margen neto</th></tr></thead><tbody>{rows.map(row=><tr key={row.cycle_code}><td>{row.cycle_code}</td><td>{row.status}</td><td>{money.format(Number(row.biofloc_direct_cost||0))}</td><td>{row.harvested_kg??'—'}</td><td>{row.sold_kg??'—'}</td><td>{row.biofloc_cost_per_kg===null?'—':money.format(Number(row.biofloc_cost_per_kg))}</td><td>{money.format(Number(row.accounting_posted_cost))}</td><td>{money.format(Number(row.accounting_posted_revenue))}</td><td>{money.format(Number(row.accounting_net_result))}</td><td>{row.accounting_net_margin_percent===null?'—':row.accounting_net_margin_percent.toLocaleString('es-CO')+'%'}</td></tr>)}</tbody></table></div>}</section>
 }
 
 function BioflocIntegrationPage({token}:{token:string}) {
@@ -415,7 +440,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
     <div className="page-heading"><div><div className="eyebrow">INTEGRACIÓN OPERATIVA</div><h1>Ciclos productivos</h1><p>Consulta lotes, cosechas y costos operativos sincronizados desde Biofloc ERP.</p></div><button className="login-submit" onClick={()=>void synchronize()} disabled={syncing||loading||!data?.connected_configured}>{syncing?'Sincronizando…':'Sincronizar Biofloc'}</button></div>
     {error&&<div className="login-error account-alert">{error}</div>}
     {message&&<div className="notice"><ShieldCheck size={17}/><span>{message}</span></div>}
-    <CycleFinancialOverview token={token}/>
+    <CycleFinancialOverview token={token}/><CycleComparison token={token}/>
     {loading?<div className="panel table-empty">Consultando estado de la integración…</div>:<>
       <div className="notice"><Activity size={17}/><span><b>{data?.connected_configured?'Conexión configurada':'Falta configuración'}</b> · Los datos se importan en modo espejo. Esta sincronización no crea comprobantes contables ni modifica Biofloc.</span></div>
       {data?.last_sync?.status==='FAILED'&&data.last_sync.error_summary&&<div className="login-error account-alert">La última sincronización falló: {data.last_sync.error_summary}</div>}
