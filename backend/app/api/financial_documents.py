@@ -15,10 +15,12 @@ from app.schemas.financial_document import FinancialDocumentCreate, PaymentAppli
 router = APIRouter(prefix="/financial-documents", tags=["Cartera y obligaciones"])
 WRITE_ROLES = {"OWNER","ADMIN","ACCOUNTANT"}
 
-def _account_balance(db: Session, business_id: UUID, voucher_id: UUID, account_code: str, kind: str) -> Decimal:
+def _account_balance(db: Session, business_id: UUID, voucher_id: UUID, account_code: str, kind: str, for_payment: bool = False) -> Decimal:
     debit,credit = db.execute(select(func.coalesce(func.sum(JournalEntryLine.debit),0),func.coalesce(func.sum(JournalEntryLine.credit),0)).join(JournalEntry,(JournalEntry.business_id==JournalEntryLine.business_id)&(JournalEntry.id==JournalEntryLine.journal_entry_id)).join(Voucher,(Voucher.business_id==JournalEntry.business_id)&(Voucher.id==JournalEntry.voucher_id)).join(ChartOfAccount,(ChartOfAccount.business_id==JournalEntryLine.business_id)&(ChartOfAccount.id==JournalEntryLine.account_id)).where(Voucher.business_id==business_id,Voucher.id==voucher_id,Voucher.status=="POSTED",ChartOfAccount.code==account_code)).one()
     debit,credit = Decimal(debit or 0),Decimal(credit or 0)
-    return debit-credit if kind=="RECEIVABLE" else credit-debit
+    if kind == "RECEIVABLE":
+        return credit-debit if for_payment else debit-credit
+    return debit-credit if for_payment else credit-debit
 
 def _applied_total(db: Session,business_id: UUID,document_id: UUID|None=None,voucher_id: UUID|None=None)->Decimal:
     q=select(func.coalesce(func.sum(PaymentApplication.amount),0)).where(PaymentApplication.business_id==business_id)
@@ -70,7 +72,7 @@ def apply_payment(document_id: UUID,payload: PaymentApplicationCreate,ctx: AuthC
     if voucher.voucher_type!=expected: raise HTTPException(status_code=422,detail=f"El comprobante debe ser de tipo {expected}.")
     if voucher.third_party_id!=doc.third_party_id: raise HTTPException(status_code=422,detail="El tercero del pago no coincide con el tercero del documento.")
     code="1201" if doc.kind=="RECEIVABLE" else "2101"
-    net=_account_balance(db,ctx.business_id,voucher.id,code,doc.kind)
+    net=_account_balance(db,ctx.business_id,voucher.id,code,doc.kind,for_payment=True)
     if net<=0: raise HTTPException(status_code=422,detail="El comprobante no contiene movimiento válido en la cuenta de cartera correspondiente.")
     doc_applied=_applied_total(db,ctx.business_id,document_id=doc.id)
     voucher_applied=_applied_total(db,ctx.business_id,voucher_id=voucher.id)
