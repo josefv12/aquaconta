@@ -269,11 +269,11 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
 }
 
 type CycleFinancialView = {
-  cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null}
+  cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null;estimated_harvest_date:string|null}
   month:string
   accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};cost_snapshot_at:string|null}
   monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string}
-  projected:{status:string;active_cycle_budget_remaining:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;complete_through_harvest:boolean;note:string}
+  projected:{status:string;active_cycle_budget_remaining:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;estimated_harvest_date:string|null;harvest_target_date:string|null;complete_through_harvest:boolean;note:string}
 }
 function CycleFinancialOverview({token}:{token:string}) {
   const [cycles,setCycles]=useState<BioflocCycle[]>([])
@@ -349,7 +349,8 @@ function CycleFinancialOverview({token}:{token:string}) {
         <div className="dashboard-period-summary">
           <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div>
           <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
-          <div><span>Fecha de cierre registrada</span><b>{view.projected.cycle_closing_date||'Pendiente de registrar'}</b></div>
+          <div><span>Cosecha estimada (Biofloc)</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
+          <div><span>Fecha de cierre real</span><b>{view.projected.cycle_closing_date||'Pendiente'}</b></div>
           <div><span>Cobertura presupuestal hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
         </div>
         {!view.projected.budgets.length?<div className="empty-state"><b>No hay presupuesto activo para este ciclo.</b><span>Registra un presupuesto y asigna sus rubros al ciclo en el módulo Presupuestos. No se estiman gastos futuros sin una base aprobada.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Presupuesto</th><th>Periodo</th><th>Planeado</th><th>Ejecutado contable</th><th>Saldo</th></tr></thead><tbody>{view.projected.budgets.map((b,i)=><tr key={b.name+i}><td>{b.name}</td><td>{b.period_start} – {b.period_end}</td><td>{money.format(Number(b.planned_amount))}</td><td>{money.format(Number(b.actual_posted))}</td><td>{money.format(Number(b.remaining))}</td></tr>)}</tbody></table></div>}
