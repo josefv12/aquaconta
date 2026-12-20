@@ -35,3 +35,19 @@ def test_normal_asset_liability_and_equity_balances_are_positive():
     assert balance_sheet_amount("ASSET", Decimal("200.00"), Decimal("0.00")) == Decimal("200.00")
     assert balance_sheet_amount("LIABILITY", Decimal("0.00"), Decimal("300.00")) == Decimal("300.00")
     assert balance_sheet_amount("EQUITY", Decimal("0.00"), Decimal("400.00")) == Decimal("400.00")
+
+
+from uuid import uuid4
+
+from sqlalchemy.dialects import postgresql
+
+from app.api.reports import income_statement_lines_query
+
+
+def test_income_statement_query_excludes_annual_closing_vouchers():
+    statement = income_statement_lines_query(uuid4())
+    sql = str(statement.compile(dialect=postgresql.dialect()))
+    assert "accounting_vouchers.voucher_type !=" in sql
+    assert "CLOSING" in statement.compile(
+        dialect=postgresql.dialect()
+    ).params.values()
