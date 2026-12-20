@@ -504,6 +504,20 @@ def reopen_period(
         raise HTTPException(status_code=404, detail="El período contable no existe.")
     if period.status != "CLOSED":
         raise HTTPException(status_code=409, detail="Solo se pueden reabrir períodos cerrados.")
+    if period.period_month == 12:
+        annual_close_exists = db.scalar(
+            select(func.count(Voucher.id)).where(
+                Voucher.business_id == ctx.business_id,
+                Voucher.voucher_type == "CLOSING",
+                Voucher.external_reference == f"CIERRE-ANUAL-{period.period_year}",
+                Voucher.status != "VOID",
+            )
+        ) or 0
+        if annual_close_exists:
+            raise HTTPException(
+                status_code=409,
+                detail="Diciembre pertenece a un ejercicio con cierre anual contabilizado. Requiere un procedimiento de corrección del cierre, no una reapertura ordinaria.",
+            )
 
     period.status = "REOPENED"
     period.closed_at = None
