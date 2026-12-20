@@ -1239,6 +1239,12 @@ def biofloc_cycle_financial(
         SELECT
           COALESCE(SUM(CASE WHEN a.account_type IN ('EXPENSE','PRODUCTION_COST','COST_OF_SALES')
                             THEN jl.debit-jl.credit ELSE 0 END),0) AS cost_total,
+          COALESCE(SUM(CASE WHEN a.account_type='COST_OF_SALES'
+                            THEN jl.debit-jl.credit ELSE 0 END),0) AS cost_of_sales,
+          COALESCE(SUM(CASE WHEN a.account_type='PRODUCTION_COST'
+                            THEN jl.debit-jl.credit ELSE 0 END),0) AS production_cost,
+          COALESCE(SUM(CASE WHEN a.account_type='EXPENSE'
+                            THEN jl.debit-jl.credit ELSE 0 END),0) AS operating_expenses,
           COALESCE(SUM(CASE WHEN a.account_type='REVENUE'
                             THEN jl.credit-jl.debit ELSE 0 END),0) AS revenue_total,
           COALESCE(SUM(CASE WHEN je.entry_date>=:month_start AND je.entry_date<:month_end
@@ -1317,8 +1323,18 @@ def biofloc_cycle_financial(
     month_operational = Decimal(str(monthly_operational["amount"] or 0))
     accounting_cost = Decimal(str(accounting["cost_total"] or 0))
     accounting_revenue = Decimal(str(accounting["revenue_total"] or 0))
+    accounting_cost_of_sales = Decimal(str(accounting["cost_of_sales"] or 0))
+    accounting_production_cost = Decimal(str(accounting["production_cost"] or 0))
+    accounting_operating_expenses = Decimal(str(accounting["operating_expenses"] or 0))
+    accounting_net_result = accounting_revenue - accounting_cost
+    accounting_gross_profit = accounting_revenue - accounting_cost_of_sales
+    accounting_net_margin = (accounting_net_result / accounting_revenue * Decimal("100")).quantize(Decimal("0.01")) if accounting_revenue else None
+    accounting_gross_margin = (accounting_gross_profit / accounting_revenue * Decimal("100")).quantize(Decimal("0.01")) if accounting_revenue else None
+    sold_kg = Decimal(str(snapshot["sold_kg"] or 0)) if snapshot else Decimal("0")
+    accounting_cost_per_kg_sold = (accounting_cost / sold_kg).quantize(Decimal("0.01")) if sold_kg > 0 else None
     month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
     month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
+    month_accounting_net_result = month_accounting_revenue - month_accounting_cost
     has_budget = bool(budget_items)
     harvest_target_date = cycle_harvest_target_date(
         cycle["stocking_date"], cycle["closing_date"]
@@ -1343,6 +1359,15 @@ def biofloc_cycle_financial(
             "biofloc_direct_cost": direct,
             "accounting_posted_cost": accounting_cost,
             "accounting_posted_revenue": accounting_revenue,
+            "accounting_cost_of_sales": accounting_cost_of_sales,
+            "accounting_production_cost": accounting_production_cost,
+            "accounting_operating_expenses": accounting_operating_expenses,
+            "accounting_gross_profit": accounting_gross_profit,
+            "accounting_gross_margin_percent": accounting_gross_margin,
+            "accounting_net_result": accounting_net_result,
+            "accounting_net_margin_percent": accounting_net_margin,
+            "accounting_cost_per_kg_sold": accounting_cost_per_kg_sold,
+            "break_even_revenue": accounting_cost,
             "harvested_kg": snapshot["harvested_kg"] if snapshot else None,
             "sold_kg": snapshot["sold_kg"] if snapshot else None,
             "cost_per_kg": snapshot["cost_per_kg"] if snapshot else None,
@@ -1360,10 +1385,13 @@ def biofloc_cycle_financial(
             "biofloc_issue_movements": monthly_operational["movements"],
             "accounting_posted_cost": month_accounting_cost,
             "accounting_posted_revenue": month_accounting_revenue,
+            "accounting_net_result": month_accounting_net_result,
         },
         "projected": {
             "status": "BUDGET_AVAILABLE" if has_budget else "NO_ACTIVE_CYCLE_BUDGET",
             "active_cycle_budget_remaining": remaining_budget,
+            "projected_total_cost_at_harvest": (accounting_cost + remaining_budget) if complete_through_harvest else None,
+            "projection_basis": "Costos contables acumulados más saldo de presupuesto activo con cobertura continua hasta cosecha; no incluye ingresos futuros no presupuestados.",
             "budgets": budget_items,
             "budget_coverage_end": budget_coverage_end.isoformat() if budget_coverage_end else None,
             "cycle_closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
