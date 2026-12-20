@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 import pytest
 from pydantic import ValidationError
-from app.api.receivables_payables import _document_payload
+from app.api.financial_documents import _document_payload
 from app.schemas.financial_document import FinancialDocumentCreate, PaymentApplicationCreate
 
 class FakeSession:
