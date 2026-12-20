@@ -183,10 +183,7 @@ def build_annual_closing_lines(rows: list[dict], retained_earnings_id: UUID, cur
         credit = Decimal(row["credit_total"])
         normal_balance = row["normal_balance"]
         balance = debit - credit if normal_balance == "D" else credit - debit
-        if row["account_type"] == "REVENUE":
-            annual_result += credit - debit
-        else:
-            annual_result += debit - credit
+        annual_result += credit - debit
         if balance == 0:
             continue
         close_debit = balance < 0 if normal_balance == "D" else balance > 0
