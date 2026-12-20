@@ -98,7 +98,7 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
     assert result["projected"]["complete_through_harvest"] is False
 
     accounting_sql = db.statements[2][0]
-    assert "v.status='POSTED'" in accounting_sql
+    assert "v.status IN ('POSTED','REVERSED')" in accounting_sql
     assert "je.entry_date<=CURRENT_DATE" in accounting_sql
     monthly_sql = db.statements[3][0]
     assert "source_entity='movimientos_inventario'" in monthly_sql
