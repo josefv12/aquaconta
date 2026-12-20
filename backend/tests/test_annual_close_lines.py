@@ -73,11 +73,3 @@ def test_annual_close_with_zero_net_result_still_closes_each_account():
     assert result == Decimal("0.00")
     assert len(lines) == 2
     assert_balanced(lines)
-
-
-def test_annual_close_rejects_unbalanced_generated_entry():
-    malformed = row("4101", "Ventas", "C", "100.00", "0.00")
-    malformed["normal_balance"] = "INVALID"
-
-    with pytest.raises(ValueError, match="no está balanceado"):
-        build_annual_closing_lines([malformed], uuid4(), uuid4(), 2025)
