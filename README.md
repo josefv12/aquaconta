@@ -20,6 +20,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
 - Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos.
 - Obligaciones financieras, tabla de amortización mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados.
+- Reversión controlada de comprobantes contabilizados mediante un nuevo asiento de signo contrario y referencia explícita; se bloquea si el comprobante está vinculado a cartera, préstamos o conciliaciones.
 - Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
 - Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
 - Distribución manual de gastos generales entre ciclos activos, sin duplicar registros fuente ni generar asientos automáticos.
@@ -34,7 +35,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
 ## Migraciones Neon
-Migraciones 001–014:
+Migraciones 001–015:
 1. Núcleo contable.
 2. Integridad contable.
 3. Autenticación.
@@ -49,12 +50,13 @@ Migraciones 001–014:
 12. Integridad por empresa de coincidencias bancarias.
 13. Presupuestos financieros.
 14. Obligaciones financieras, amortización y aplicaciones de pagos.
+15. Referencias explícitas y únicas para reversos contables.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación registrada en este estado: 67 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
+- Última verificación registrada en este estado: 68 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
@@ -62,7 +64,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Confirmar que Render publique los commits más recientes del branch de trabajo.
 - Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
 - Verificar los informes contra extractos y soportes externos reales.
-- Completar validación de reversos contables y su efecto sobre auxiliares de cartera y deuda.
+- Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
 - Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
 
 ## Principios
