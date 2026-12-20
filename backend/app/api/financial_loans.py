@@ -1,0 +1,172 @@
+from calendar import monthrange
+from datetime import date
+from decimal import Decimal,ROUND_HALF_UP
+from typing import Literal
+from uuid import UUID
+from fastapi import APIRouter,Depends,HTTPException,status
+from pydantic import BaseModel,Field,model_validator
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from app.api.deps import AuthContext,get_auth_context
+from app.db.session import get_db
+
+router=APIRouter(prefix="/financial-loans",tags=["Deuda y financiación"])
+WRITE_ROLES={"OWNER","ADMIN","ACCOUNTANT"}
+CENT=Decimal("0.01")
+
+class LoanCreate(BaseModel):
+ lender_third_party_id:UUID
+ disbursement_voucher_id:UUID
+ contract_reference:str=Field(min_length=1,max_length=120)
+ disbursement_date:date
+ first_due_date:date
+ principal_amount:Decimal=Field(gt=0,max_digits=18,decimal_places=2)
+ annual_interest_rate:Decimal=Field(ge=0,le=100,max_digits=7,decimal_places=4)
+ term_months:int=Field(ge=1,le=360)
+ notes:str|None=Field(default=None,max_length=1000)
+ @model_validator(mode="after")
+ def dates(self):
+  if self.first_due_date<self.disbursement_date:raise ValueError("La primera cuota no puede vencer antes del desembolso.")
+  return self
+
+class LoanPaymentCreate(BaseModel):
+ installment_id:UUID
+ payment_voucher_id:UUID
+ principal_amount:Decimal=Field(ge=0,max_digits=18,decimal_places=2)
+ interest_amount:Decimal=Field(ge=0,max_digits=18,decimal_places=2)
+ memo:str|None=Field(default=None,max_length=500)
+ @model_validator(mode="after")
+ def positive(self):
+  if self.principal_amount+self.interest_amount<=0:raise ValueError("El pago debe aplicar capital o intereses.")
+  return self
+
+def _write(ctx:AuthContext):
+ if ctx.role not in WRITE_ROLES:raise HTTPException(status_code=403,detail="No tienes permisos para modificar obligaciones.")
+
+def _add_month(d:date,n:int)->date:
+ index=d.month-1+n
+ year=d.year+index//12
+ month=index%12+1
+ return date(year,month,min(d.day,monthrange(year,month)[1]))
+
+def amortization_schedule(principal:Decimal,annual_rate:Decimal,months:int,first_due:date):
+ monthly_rate=annual_rate/Decimal("1200")
+ if monthly_rate==0:payment=(principal/Decimal(months)).quantize(CENT,rounding=ROUND_HALF_UP)
+ else:payment=(principal*monthly_rate/(Decimal(1)-(Decimal(1)+monthly_rate)**(-months))).quantize(CENT,rounding=ROUND_HALF_UP)
+ balance=principal
+ rows=[]
+ for i in range(1,months+1):
+  interest=(balance*monthly_rate).quantize(CENT,rounding=ROUND_HALF_UP)
+  principal_due=balance if i==months else min(balance,(payment-interest).quantize(CENT,rounding=ROUND_HALF_UP))
+  total=(principal_due+interest).quantize(CENT,rounding=ROUND_HALF_UP)
+  rows.append({"installment_number":i,"due_date":_add_month(first_due,i-1),"opening_balance":balance,"principal_due":principal_due,"interest_due":interest,"total_due":total})
+  balance=(balance-principal_due).quantize(CENT,rounding=ROUND_HALF_UP)
+ return payment,rows
+
+def _voucher_balance(db:Session,business_id:UUID,voucher_id:UUID,code:str,side:str):
+ row=db.execute(text("""SELECT COALESCE(SUM(l.debit),0) AS debit,COALESCE(SUM(l.credit),0) AS credit
+ FROM journal_entry_lines l JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
+ JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
+ JOIN chart_of_accounts a ON a.business_id=l.business_id AND a.id=l.account_id
+ WHERE l.business_id=:business_id AND v.id=:voucher_id AND v.status='POSTED' AND a.code=:code"""),
+ {"business_id":str(business_id),"voucher_id":str(voucher_id),"code":code}).mappings().one()
+ return Decimal(row["debit"] or 0) if side=="DEBIT" else Decimal(row["credit"] or 0)
+
+@router.get("",summary="Listar obligaciones financieras")
+def list_loans(ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ rows=db.execute(text("""
+ SELECT l.id,l.contract_reference,l.lender_third_party_id,p.display_name AS lender_name,l.disbursement_date,
+ l.first_due_date,l.principal_amount,l.annual_interest_rate,l.term_months,l.monthly_payment,l.status,
+ COALESCE(SUM(a.principal_amount),0) AS principal_paid,
+ MIN(i.due_date) FILTER(WHERE i.due_date>=CURRENT_DATE AND i.principal_due>COALESCE((
+  SELECT SUM(x.principal_amount) FROM loan_payment_applications x WHERE x.business_id=i.business_id AND x.installment_id=i.id),0)) AS next_due_date
+ FROM financial_loans l JOIN third_parties p ON p.business_id=l.business_id AND p.id=l.lender_third_party_id
+ LEFT JOIN loan_payment_applications a ON a.business_id=l.business_id AND a.loan_id=l.id
+ LEFT JOIN financial_loan_installments i ON i.business_id=l.business_id AND i.loan_id=l.id
+ WHERE l.business_id=:business_id GROUP BY l.id,p.display_name ORDER BY l.disbursement_date DESC
+ """),{"business_id":str(ctx.business_id)}).mappings().all()
+ return [{**dict(x),"id":str(x["id"]),"lender_third_party_id":str(x["lender_third_party_id"]),
+ "disbursement_date":x["disbursement_date"].isoformat(),"first_due_date":x["first_due_date"].isoformat(),
+ "principal_amount":str(x["principal_amount"]),"annual_interest_rate":str(x["annual_interest_rate"]),
+ "monthly_payment":str(x["monthly_payment"]),"principal_paid":str(x["principal_paid"]),
+ "principal_outstanding":str(max(Decimal("0"),Decimal(x["principal_amount"])-Decimal(x["principal_paid"]))),
+ "next_due_date":x["next_due_date"].isoformat() if x["next_due_date"] else None} for x in rows]
+
+@router.post("",status_code=status.HTTP_201_CREATED,summary="Registrar obligación y generar tabla de amortización")
+def create_loan(payload:LoanCreate,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ _write(ctx)
+ party=db.execute(text("SELECT id FROM third_parties WHERE id=:id AND business_id=:business_id AND is_active=TRUE"),{"id":str(payload.lender_third_party_id),"business_id":str(ctx.business_id)}).first()
+ if not party:raise HTTPException(status_code=404,detail="El prestamista debe ser un tercero activo de esta empresa.")
+ voucher=db.execute(text("SELECT id,third_party_id,status FROM accounting_vouchers WHERE id=:id AND business_id=:business_id FOR UPDATE"),{"id":str(payload.disbursement_voucher_id),"business_id":str(ctx.business_id)}).mappings().first()
+ if not voucher or voucher["status"]!="POSTED":raise HTTPException(status_code=409,detail="El desembolso debe estar respaldado por un comprobante contabilizado.")
+ if str(voucher["third_party_id"])!=str(payload.lender_third_party_id):raise HTTPException(status_code=422,detail="El tercero del desembolso debe coincidir con el prestamista.")
+ liability=_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"2201","CREDIT")
+ cash=_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"1102","DEBIT")+_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"1101","DEBIT")
+ if liability<payload.principal_amount or cash<payload.principal_amount:raise HTTPException(status_code=422,detail="El comprobante debe reflejar el desembolso: débito a caja/bancos y crédito a obligaciones financieras por el principal.")
+ entry=db.execute(text("SELECT entry_date FROM journal_entries WHERE business_id=:business_id AND voucher_id=:voucher_id"),{"business_id":str(ctx.business_id),"voucher_id":str(payload.disbursement_voucher_id)}).scalar_one()
+ if entry!=payload.disbursement_date:raise HTTPException(status_code=422,detail="La fecha de desembolso debe coincidir con la fecha del comprobante.")
+ payment,schedule=amortization_schedule(payload.principal_amount,payload.annual_interest_rate,payload.term_months,payload.first_due_date)
+ try:
+  loan_id=db.execute(text("""INSERT INTO financial_loans(business_id,lender_third_party_id,disbursement_voucher_id,contract_reference,
+  disbursement_date,first_due_date,principal_amount,annual_interest_rate,term_months,monthly_payment,notes)
+  VALUES(:business_id,:party,:voucher,:reference,:disbursement,:first_due,:principal,:rate,:months,:payment,:notes) RETURNING id"""),
+  {"business_id":str(ctx.business_id),"party":str(payload.lender_third_party_id),"voucher":str(payload.disbursement_voucher_id),"reference":payload.contract_reference.strip(),"disbursement":payload.disbursement_date,"first_due":payload.first_due_date,"principal":payload.principal_amount,"rate":payload.annual_interest_rate,"months":payload.term_months,"payment":payment,"notes":payload.notes}).scalar_one()
+  for row in schedule:
+   db.execute(text("""INSERT INTO financial_loan_installments(business_id,loan_id,installment_number,due_date,opening_balance,principal_due,interest_due,total_due)
+   VALUES(:business_id,:loan,:number,:due,:opening,:principal,:interest,:total)"""),
+   {"business_id":str(ctx.business_id),"loan":str(loan_id),**row})
+  db.commit()
+ except Exception as exc:
+  db.rollback();raise HTTPException(status_code=409,detail="No fue posible registrar la obligación; verifica si el comprobante ya respalda otro préstamo.") from exc
+ return {"id":str(loan_id),"monthly_payment":str(payment),"installments_created":len(schedule),"message":"Obligación registrada y tabla de amortización generada."}
+
+@router.get("/{loan_id}",summary="Consultar saldo y tabla de amortización")
+def get_loan(loan_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ loan=db.execute(text("""SELECT l.*,p.display_name AS lender_name FROM financial_loans l JOIN third_parties p
+ ON p.business_id=l.business_id AND p.id=l.lender_third_party_id WHERE l.id=:id AND l.business_id=:business_id"""),
+ {"id":str(loan_id),"business_id":str(ctx.business_id)}).mappings().first()
+ if not loan:raise HTTPException(status_code=404,detail="No se encontró la obligación.")
+ rows=db.execute(text("""SELECT i.id,i.installment_number,i.due_date,i.opening_balance,i.principal_due,i.interest_due,i.total_due,
+ COALESCE(SUM(a.principal_amount),0) AS principal_paid,COALESCE(SUM(a.interest_amount),0) AS interest_paid
+ FROM financial_loan_installments i LEFT JOIN loan_payment_applications a
+ ON a.business_id=i.business_id AND a.installment_id=i.id
+ WHERE i.business_id=:business_id AND i.loan_id=:loan_id
+ GROUP BY i.id ORDER BY i.installment_number"""),{"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).mappings().all()
+ installments=[]
+ for x in rows:
+  pp=Decimal(x["principal_paid"]);ip=Decimal(x["interest_paid"]);pd=Decimal(x["principal_due"]);it=Decimal(x["interest_due"])
+  installments.append({"id":str(x["id"]),"installment_number":x["installment_number"],"due_date":x["due_date"].isoformat(),"opening_balance":str(x["opening_balance"]),"principal_due":str(pd),"interest_due":str(it),"total_due":str(x["total_due"]),"principal_paid":str(pp),"interest_paid":str(ip),"principal_pending":str(max(Decimal("0"),pd-pp)),"interest_pending":str(max(Decimal("0"),it-ip)),"status":"PAID" if pp>=pd and ip>=it else "PENDING"})
+ principal_paid=sum((Decimal(x["principal_paid"]) for x in installments),Decimal("0"))
+ return {"loan":{"id":str(loan["id"]),"lender_name":loan["lender_name"],"contract_reference":loan["contract_reference"],"disbursement_date":loan["disbursement_date"].isoformat(),"principal_amount":str(loan["principal_amount"]),"annual_interest_rate":str(loan["annual_interest_rate"]),"term_months":loan["term_months"],"monthly_payment":str(loan["monthly_payment"]),"status":loan["status"]},"principal_paid":str(principal_paid),"principal_outstanding":str(max(Decimal("0"),Decimal(loan["principal_amount"])-principal_paid)),"installments":installments}
+
+@router.post("/{loan_id}/payments",status_code=status.HTTP_201_CREATED,summary="Aplicar pago de capital e intereses")
+def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ _write(ctx)
+ loan=db.execute(text("SELECT * FROM financial_loans WHERE id=:id AND business_id=:business_id FOR UPDATE"),{"id":str(loan_id),"business_id":str(ctx.business_id)}).mappings().first()
+ if not loan:raise HTTPException(status_code=404,detail="No se encontró la obligación.")
+ if loan["status"]!="ACTIVE":raise HTTPException(status_code=409,detail="La obligación no está activa.")
+ installment=db.execute(text("SELECT * FROM financial_loan_installments WHERE id=:id AND business_id=:business_id AND loan_id=:loan_id FOR UPDATE"),{"id":str(payload.installment_id),"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).mappings().first()
+ if not installment:raise HTTPException(status_code=404,detail="La cuota no pertenece a esta obligación.")
+ voucher=db.execute(text("SELECT id,third_party_id,status,voucher_type FROM accounting_vouchers WHERE id=:id AND business_id=:business_id FOR UPDATE"),{"id":str(payload.payment_voucher_id),"business_id":str(ctx.business_id)}).mappings().first()
+ if not voucher or voucher["status"]!="POSTED" or voucher["voucher_type"]!="PAYMENT":raise HTTPException(status_code=409,detail="El pago debe estar respaldado por un comprobante de egreso contabilizado.")
+ if str(voucher["third_party_id"])!=str(loan["lender_third_party_id"]):raise HTTPException(status_code=422,detail="El tercero del pago debe coincidir con el prestamista.")
+ sums=db.execute(text("""SELECT COALESCE(SUM(principal_amount),0),COALESCE(SUM(interest_amount),0) FROM loan_payment_applications
+ WHERE business_id=:business_id AND installment_id=:installment_id"""),{"business_id":str(ctx.business_id),"installment_id":str(payload.installment_id)}).one()
+ if payload.principal_amount>Decimal(installment["principal_due"])-Decimal(sums[0]):raise HTTPException(status_code=409,detail="El pago supera el capital pendiente de la cuota.")
+ if payload.interest_amount>Decimal(installment["interest_due"])-Decimal(sums[1]):raise HTTPException(status_code=409,detail="El pago supera los intereses pendientes de la cuota.")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2201","DEBIT")<payload.principal_amount:raise HTTPException(status_code=422,detail="El comprobante no contiene débito suficiente a obligaciones financieras (2201).")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"5301","DEBIT")<payload.interest_amount:raise HTTPException(status_code=422,detail="El comprobante no contiene débito suficiente a gastos financieros (5301).")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1102","CREDIT")+_voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1101","CREDIT")<payload.principal_amount+payload.interest_amount:raise HTTPException(status_code=422,detail="El comprobante no refleja la salida de caja/bancos por el valor total aplicado.")
+ try:
+  db.execute(text("""INSERT INTO loan_payment_applications(business_id,loan_id,installment_id,payment_voucher_id,principal_amount,interest_amount,memo)
+  VALUES(:business_id,:loan,:installment,:voucher,:principal,:interest,:memo)"""),
+  {"business_id":str(ctx.business_id),"loan":str(loan_id),"installment":str(payload.installment_id),"voucher":str(payload.payment_voucher_id),"principal":payload.principal_amount,"interest":payload.interest_amount,"memo":payload.memo})
+  remaining=db.execute(text("""SELECT COALESCE(SUM(i.principal_due),0)-COALESCE(SUM(a.principal_amount),0)
+  FROM financial_loan_installments i LEFT JOIN loan_payment_applications a
+  ON a.business_id=i.business_id AND a.installment_id=i.id
+  WHERE i.business_id=:business_id AND i.loan_id=:loan_id"""),{"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).scalar_one()
+  if Decimal(remaining)<=0:db.execute(text("UPDATE financial_loans SET status='PAID' WHERE id=:id AND business_id=:business_id"),{"id":str(loan_id),"business_id":str(ctx.business_id)})
+  db.commit()
+ except Exception as exc:
+  db.rollback();raise HTTPException(status_code=409,detail="No fue posible aplicar el pago; revisa que el comprobante no esté usado en otra aplicación.") from exc
+ return {"status":"APPLIED","message":"Pago aplicado a la cuota y vinculado al comprobante contable."}
