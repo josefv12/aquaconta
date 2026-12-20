@@ -44,6 +44,48 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
   const [active, setActive] = useState('Panel principal')
   const [menuOpen, setMenuOpen] = useState(false)
   const [period, setPeriod] = useState('Este mes')
+  const [dashboardData,setDashboardData]=useState<{cash:number;revenue:number;expenses:number;receivables:number;cycles:Array<{cycle_code:string;status:string;direct_cost?:string|null;harvested_kg?:string|null;sold_kg?:string|null;cost_per_kg?:string|null}>;movements:Array<{id:string;date:string;voucher_number:number;description:string;memo:string|null;amount:string;account_name:string}>;warnings:string[]}|null>(null)
+  const [dashboardLoading,setDashboardLoading]=useState(true)
+  const [dashboardError,setDashboardError]=useState('')
+  useEffect(()=>{
+    let cancelled=false
+    async function loadDashboard(){
+      setDashboardLoading(true);setDashboardError('')
+      const now=new Date(),end=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
+      const startDate=new Date(now.getFullYear(),now.getMonth(),1)
+      if(period==='Últimos 3 meses')startDate.setMonth(startDate.getMonth()-2,1)
+      if(period==='Este año')startDate.setMonth(0,1)
+      const start=[startDate.getFullYear(),String(startDate.getMonth()+1).padStart(2,'0'),'01'].join('-')
+      const headers={Authorization:'Bearer '+session.access_token}
+      async function get(path:string){const response=await fetch(API_URL+path,{headers});const body=await response.json();if(!response.ok)throw new Error(body.detail||'No se pudo consultar '+path);return body}
+      const results=await Promise.allSettled([
+        get('/cash-accounts'),
+        get('/reports/income-statement?start_date='+start+'&end_date='+end),
+        get('/financial-documents?kind=RECEIVABLE'),
+        get('/integrations/biofloc/status')
+      ])
+      if(cancelled)return
+      const warnings:string[]=[]
+      const cash=results[0].status==='fulfilled'?results[0].value:null
+      const income=results[1].status==='fulfilled'?results[1].value:null
+      const receivables=results[2].status==='fulfilled'?results[2].value:null
+      const biofloc=results[3].status==='fulfilled'?results[3].value:null
+      results.forEach((r,i)=>{if(r.status==='rejected')warnings.push(['Caja y bancos','Estado de resultados','Cartera','Integración Biofloc'][i]+': '+(r.reason instanceof Error?r.reason.message:'Error de consulta'))})
+      setDashboardData({
+        cash:Number(cash?.total_balance||0),
+        revenue:Number(income?.revenue||0),
+        expenses:Number(income?.total_costs||0)+Number(income?.operating_expenses||0),
+        receivables:Number(receivables?.outstanding_total||0),
+        cycles:Array.isArray(biofloc?.cycles)?biofloc.cycles:[],
+        movements:Array.isArray(cash?.movements)?cash.movements.slice(0,8):[],
+        warnings
+      })
+      setDashboardError(warnings.length?'Algunos indicadores no pudieron actualizarse. Revisa los avisos.':'')
+      setDashboardLoading(false)
+    }
+    void loadDashboard()
+    return ()=>{cancelled=true}
+  },[session.access_token,period])
   return <div className="shell">
     <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><Fish size={23}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div>
@@ -56,10 +98,10 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
       <div className="content">
         {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Cuentas por cobrar" ? <ReceivablesPayablesPage token={session.access_token} kind="RECEIVABLE"/> : active === "Cuentas por pagar" ? <ReceivablesPayablesPage token={session.access_token} kind="PAYABLE"/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Gastos" ? <BioflocExpensesPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
-        <div className="notice"><Activity size={17}/><span><b>Configuración inicial:</b> los indicadores se conectarán a los movimientos reales a medida que activemos los módulos financieros.</span></div>
-        <section className="metric-grid"><Metric title="Saldo disponible" value={money.format(0)} icon={<Wallet/>} note="Caja y cuentas bancarias" tone="green"/><Metric title="Ingresos del periodo" value={money.format(0)} icon={<ArrowDownLeft/>} note="Ventas y otros ingresos" tone="blue"/><Metric title="Egresos del periodo" value={money.format(0)} icon={<ArrowUpRight/>} note="Gastos y costos registrados" tone="orange"/><Metric title="Por cobrar" value={money.format(0)} icon={<Banknote/>} note="Cartera pendiente" tone="purple"/></section>
-        <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Flujo de dinero</h2><p>Ingresos y egresos por periodo</p></div><span className="muted-tag">{period}</span></div><div className="empty-chart"><div className="chart-lines"><i/><i/><i/><i/></div><div className="chart-empty-content"><div className="chart-icon"><ChartNoAxesCombined size={23}/></div><b>Tu flujo financiero aparecerá aquí</b><span>Cuando registres movimientos, verás su evolución.</span></div></div><div className="legend"><span><i className="dot income"/>Ingresos</span><span><i className="dot expense"/>Egresos</span></div></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Resumen financiero por lote</p></div><button className="text-button" onClick={() => setActive('Ciclos productivos')}>Ver ciclos →</button></div><div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>Aún no hay ciclos sincronizados</b><span>Conecta Biofloc para consultar ciclos y costos.</span></div></section></div>
-        <section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos registros financieros</p></div><button className="text-button" onClick={() => setActive('Movimientos')}>Ver movimientos →</button></div><div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos registrados todavía.</span></div></section>
+        {dashboardError&&<div className="login-error account-alert">{dashboardError} {dashboardData?.warnings.map((w,i)=><div key={i}>{w}</div>)}</div>}
+        <section className="metric-grid"><Metric title="Saldo disponible" value={dashboardLoading?'Cargando…':money.format(dashboardData?.cash||0)} icon={<Wallet/>} note="Saldo contable de caja y bancos" tone="green"/><Metric title="Ingresos del periodo" value={dashboardLoading?'Cargando…':money.format(dashboardData?.revenue||0)} icon={<ArrowDownLeft/>} note="Cuentas de ingreso contabilizadas" tone="blue"/><Metric title="Egresos del periodo" value={dashboardLoading?'Cargando…':money.format(dashboardData?.expenses||0)} icon={<ArrowUpRight/>} note="Costos y gastos contabilizados" tone="orange"/><Metric title="Por cobrar" value={dashboardLoading?'Cargando…':money.format(dashboardData?.receivables||0)} icon={<Banknote/>} note="Saldo pendiente documentado" tone="purple"/></section>
+        <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Resumen del periodo</h2><p>Valores calculados desde comprobantes contabilizados</p></div><span className="muted-tag">{period}</span></div><div className="dashboard-period-summary"><div><span>Ingresos</span><b>{money.format(dashboardData?.revenue||0)}</b></div><div><span>Costos y gastos</span><b>{money.format(dashboardData?.expenses||0)}</b></div><div><span>Resultado operativo aproximado</span><b>{money.format((dashboardData?.revenue||0)-(dashboardData?.expenses||0))}</b></div></div><p className="cash-note">El resultado es una lectura del estado de resultados para el rango seleccionado; no sustituye el cierre contable ni incluye movimientos no contabilizados.</p></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Datos sincronizados desde Biofloc ERP</p></div><button className="text-button" onClick={() => setActive('Ciclos productivos')}>Ver ciclos →</button></div>{dashboardLoading?<div className="table-empty">Consultando ciclos…</div>:!dashboardData?.cycles.length?<div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>No hay ciclos sincronizados</b><span>Ejecuta la sincronización desde el módulo de ciclos.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Ciclo</th><th>Estado</th><th>Costo directo</th><th>Kg cosechados</th></tr></thead><tbody>{dashboardData.cycles.filter(c=>String(c.status).toUpperCase()==='ACTIVO').slice(0,6).map((c,i)=><tr key={c.cycle_code+i}><td><b>{c.cycle_code}</b></td><td>{c.status}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?Number(c.harvested_kg).toLocaleString('es-CO'):'—'}</td></tr>)}</tbody></table></div>}</section></div>
+        <section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos movimientos contabilizados en caja y bancos</p></div><button className="text-button" onClick={() => setActive('Caja y bancos')}>Ver caja y bancos →</button></div>{dashboardLoading?<div className="table-empty">Consultando movimientos…</div>:!dashboardData?.movements.length?<div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos de caja o bancos contabilizados.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Comprobante</th><th>Descripción</th><th>Cuenta</th><th>Valor neto</th></tr></thead><tbody>{dashboardData.movements.map(m=><tr key={m.id}><td>{m.date}</td><td>#{m.voucher_number}</td><td>{m.memo||m.description}</td><td>{m.account_name}</td><td className={Number(m.amount)>=0?'cash-positive':'cash-negative'}>{money.format(Number(m.amount))}</td></tr>)}</tbody></table></div>}</section>
         <footer>AquaConta <span>•</span> Gestión financiera y contable <span>•</span> COP</footer>
         </> : <section className="panel module-placeholder"><div className="eyebrow">MÓDULO EN CONSTRUCCIÓN</div><h2>{active}</h2><p>Este módulo está en el plan de desarrollo de AquaConta. Seguiremos habilitándolo por etapas.</p></section>}
       </div>
