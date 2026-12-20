@@ -339,7 +339,11 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             "/api/v1/compras/": [],
             "/api/v1/aplicaciones-biofloc/": [],
             "/api/v1/alimentaciones/": [],
-            "/api/v1/movimientos-inventario/": [],
+            "/api/v1/movimientos-inventario/": [{
+                "id": 901, "lote_id": 501, "tipo_movimiento_id": 2,
+                "fecha": today.isoformat(), "cantidad": "10.00", "unidad": "kg",
+                "costo_total": "25.00", "producto_id": 91,
+            }],
             "/api/v1/categorias-gasto/": [],
             "/api/v1/gastos/": [expense],
             "/api/v1/cosechas/": [],
@@ -370,7 +374,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert first_sync.status_code == 200, first_sync.text
         assert first_sync.json()["status"] == "SUCCEEDED"
         first_count = _scalar("SELECT COUNT(*) FROM biofloc_source_records")
-        assert first_count == 3
+        assert first_count == 4
         assert _scalar("SELECT COUNT(*) FROM biofloc_cycle_cost_snapshots") == 1
 
         # A complete second snapshot that omits a previously known source row
@@ -384,6 +388,44 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         """)
         assert missing is not None
         assert _scalar("SELECT COUNT(*) FROM biofloc_source_records") == first_count
+
+        # Phase 3: accumulated, monthly and projected cycle financial views.
+        integration_status = client.get("/api/v1/integrations/biofloc/status", headers=headers)
+        assert integration_status.status_code == 200, integration_status.text
+        cycle = integration_status.json()["cycles"][0]
+        cycle_budget = client.post("/api/v1/budgets", json={
+            "name": "Presupuesto ciclo LT-E2E-501",
+            "period_start": today.isoformat(),
+            "period_end": (today + timedelta(days=365)).isoformat(),
+            "notes": "Presupuesto sintético de ciclo para prueba E2E",
+        }, headers=headers)
+        assert cycle_budget.status_code == 201, cycle_budget.text
+        cycle_budget_id = cycle_budget.json()["id"]
+        cycle_budget_line = client.post(f"/api/v1/budgets/{cycle_budget_id}/lines", json={
+            "account_id": accounts["5301"]["id"],
+            "production_cycle_id": cycle["id"],
+            "planned_amount": "1000.00",
+            "notes": "Presupuesto de costos del ciclo",
+        }, headers=headers)
+        assert cycle_budget_line.status_code == 201, cycle_budget_line.text
+        cycle_budget_active = client.patch(
+            f"/api/v1/budgets/{cycle_budget_id}/status",
+            json={"status": "ACTIVE"},
+            headers=headers,
+        )
+        assert cycle_budget_active.status_code == 200, cycle_budget_active.text
+        cycle_financial = client.get(
+            f"/api/v1/integrations/biofloc/cycles/501/financial?month={today.strftime('%Y-%m')}",
+            headers=headers,
+        )
+        assert cycle_financial.status_code == 200, cycle_financial.text
+        financial_data = cycle_financial.json()
+        assert Decimal(str(financial_data["accumulated"]["biofloc_direct_cost"])) == Decimal("150.00")
+        assert Decimal(str(financial_data["monthly"]["biofloc_inventory_consumption"])) == Decimal("25.00")
+        assert financial_data["monthly"]["biofloc_issue_movements"] == 1
+        assert Decimal(str(financial_data["projected"]["active_cycle_budget_remaining"])) == Decimal("1000.00")
+        assert financial_data["projected"]["complete_through_harvest"] is True
+
 
         # Reappearance clears the tombstone and does not duplicate the source row.
         source_lists["/api/v1/gastos/"] = [expense]
