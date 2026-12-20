@@ -382,6 +382,9 @@ def close_annual_period(
         db.flush()
         voucher.status = "POSTED"
         voucher.posted_at = datetime.now(timezone.utc)
+        # Flush the posting while December is still OPEN; the database guard
+        # rejects posting into a period already marked CLOSED.
+        db.flush()
         december.status = "CLOSED"
         december.closed_at = datetime.now(timezone.utc)
         db.commit()
