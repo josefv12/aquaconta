@@ -22,15 +22,18 @@ def list_third_parties(include_inactive: bool = False, ctx: AuthContext = Depend
 def create_third_party(payload: ThirdPartyCreate, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     if ctx.role not in WRITE_ROLES:
         raise HTTPException(status_code=403, detail="No tienes permisos para registrar terceros.")
+    display_name = payload.display_name.strip()
+    if len(display_name) < 2:
+        raise HTTPException(status_code=422, detail="El nombre debe contener al menos dos caracteres no vacíos.")
     party = ThirdParty(
         business_id=ctx.business_id,
         party_type=payload.party_type,
-        display_name=payload.display_name.strip(),
-        document_type=payload.document_type.strip() if payload.document_type else None,
-        document_number=payload.document_number.strip() if payload.document_number else None,
-        email=payload.email.strip().lower() if payload.email else None,
-        phone=payload.phone.strip() if payload.phone else None,
-        address=payload.address.strip() if payload.address else None,
+        display_name=display_name,
+        document_type=(payload.document_type.strip() or None) if payload.document_type else None,
+        document_number=(payload.document_number.strip() or None) if payload.document_number else None,
+        email=(payload.email.strip().lower() or None) if payload.email else None,
+        phone=(payload.phone.strip() or None) if payload.phone else None,
+        address=(payload.address.strip() or None) if payload.address else None,
     )
     db.add(party)
     try:
@@ -61,8 +64,13 @@ def update_third_party(party_id: UUID, payload: ThirdPartyUpdate, ctx: AuthConte
     if party is None:
         raise HTTPException(status_code=404, detail="Tercero no encontrado.")
     changes = payload.model_dump(exclude_unset=True)
-    if "display_name" in changes and changes["display_name"] is not None:
+    for required_field in ("party_type", "display_name", "is_active"):
+        if required_field in changes and changes[required_field] is None:
+            raise HTTPException(status_code=422, detail=f"El campo {required_field} no puede ser nulo.")
+    if "display_name" in changes:
         changes["display_name"] = changes["display_name"].strip()
+        if len(changes["display_name"]) < 2:
+            raise HTTPException(status_code=422, detail="El nombre debe contener al menos dos caracteres no vacíos.")
     if "document_type" in changes and changes["document_type"] is not None:
         changes["document_type"] = changes["document_type"].strip() or None
     if "document_number" in changes and changes["document_number"] is not None:
