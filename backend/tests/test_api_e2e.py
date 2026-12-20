@@ -604,6 +604,31 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert _scalar("SELECT COUNT(*) FROM biofloc_source_records") == first_count
         assert _scalar("SELECT COUNT(*) FROM accounting_vouchers") == voucher_count_before
 
+        production_view = client.get("/api/v1/integrations/biofloc/cycles/501/production", headers=headers)
+        assert production_view.status_code == 200, production_view.text
+        assert production_view.json()["stocked_fish"] == 1000
+        assert production_view.json()["estimated_live_population"] == 1000
+        assert production_view.json()["biomass_status"] == "NO_BIOMETRY"
+
+        history_view = client.get("/api/v1/integrations/biofloc/cycles/501/history", headers=headers)
+        assert history_view.status_code == 200, history_view.text
+        assert history_view.json()["totals"]["biometry_records"] == 0
+
+        cost_trace = client.get("/api/v1/integrations/biofloc/cycles/501/cost-trace", headers=headers)
+        assert cost_trace.status_code == 200, cost_trace.text
+        assert Decimal(str(cost_trace.json()["reconciliation"]["source_snapshot_direct_cost"])) == Decimal("150.00")
+        assert Decimal(str(cost_trace.json()["reconciliation"]["traced_inventory_issue_cost"])) == Decimal("25.00")
+        assert cost_trace.json()["reconciliation"]["cycle_trace_complete"] is False
+
+        inventory_valuation = client.get("/api/v1/integrations/biofloc/inventory/valuation", headers=headers)
+        assert inventory_valuation.status_code == 200, inventory_valuation.text
+        assert inventory_valuation.json()["status"] == "REQUIRES_REVIEW"
+        assert inventory_valuation.json()["issues"]
+
+        inventory_kardex = client.get("/api/v1/integrations/biofloc/inventory/kardex?limit=100", headers=headers)
+        assert inventory_kardex.status_code == 200, inventory_kardex.text
+        assert inventory_kardex.json()["checks"]["movement_count"] == 1
+
     # The CI database is disposable; leave it clean for any subsequent tests.
     with engine.begin() as connection:
         connection.execute(text("""
