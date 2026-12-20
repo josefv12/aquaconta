@@ -60,6 +60,7 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
             "status": "ACTIVO",
             "stocking_date": date(2026, 10, 14),
             "closing_date": None,
+            "estimated_harvest_date": None,
             "today": date(2026, 12, 20),
         },
         {
@@ -113,7 +114,8 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "cycle_code": "LT-0000-20261014",
             "status": "ACTIVO",
             "stocking_date": date(2026, 10, 14),
-            "closing_date": date(2027, 2, 1),
+            "closing_date": None,
+            "estimated_harvest_date": date(2027, 2, 1),
             "today": date(2026, 12, 20),
         },
         None,
@@ -139,6 +141,9 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
     assert result["projected"]["status"] == "BUDGET_AVAILABLE"
     assert result["projected"]["active_cycle_budget_remaining"] == Decimal("800000.00")
     assert result["projected"]["budgets"][0]["remaining"] == Decimal("800000.00")
+    assert result["cycle"]["estimated_harvest_date"] == "2027-02-01"
+    assert result["projected"]["cycle_closing_date"] is None
+    assert result["projected"]["harvest_target_date"] == "2027-02-01"
     assert result["projected"]["complete_through_harvest"] is True
 
 
