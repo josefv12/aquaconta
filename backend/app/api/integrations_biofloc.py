@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -111,13 +112,38 @@ def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session
 
 
 
+class ExpenseAllocationCreate(BaseModel):
+    target_cycle_id: str
+    amount: Decimal
+    notes: str | None = None
+
+
+class ExpenseAllocationUpdate(BaseModel):
+    amount: Decimal
+    notes: str | None = None
+
+
+def _validate_allocation_amount(amount: Decimal, original: Decimal, allocated: Decimal) -> Decimal:
+    value = Decimal(str(amount)).quantize(Decimal("0.01"))
+    if not value.is_finite() or value <= 0:
+        raise ValueError("El monto debe ser mayor que cero.")
+    if allocated + value > original:
+        raise ValueError("La asignación supera el saldo disponible del gasto.")
+    return value
+
+
+def _expense_destination(source_cycle_id, source_tank_id):
+    if source_cycle_id is not None:
+        return "CYCLE"
+    if source_tank_id is not None:
+        return "TANK_PENDING"
+    return "GENERAL"
+
+
 @router.get("/expenses", summary="Gastos sincronizados desde Biofloc")
-def biofloc_expenses(
-    ctx: AuthContext = Depends(get_auth_context),
-    db: Session = Depends(get_db),
-):
+def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     rows = db.execute(text("""
-        SELECT g.source_id, g.event_date, g.amount, g.source_cycle_id, g.source_tank_id,
+        SELECT g.id AS record_id, g.source_id, g.event_date, g.amount, g.source_cycle_id, g.source_tank_id,
                g.payload, category.payload->>'nombre' AS category_name,
                category.payload->>'activo' AS category_active
         FROM biofloc_source_records g
@@ -128,46 +154,162 @@ def biofloc_expenses(
         WHERE g.business_id=:business_id AND g.source_entity='gastos'
         ORDER BY g.event_date DESC NULLS LAST, g.source_id DESC
     """), {"business_id": str(ctx.business_id)}).mappings().all()
+    allocations = db.execute(text("""
+        SELECT a.id, a.source_record_id, a.target_cycle_id, c.source_cycle_id,
+               c.cycle_code, a.amount, a.notes, a.created_at, a.updated_at
+        FROM biofloc_expense_allocations a
+        JOIN production_cycles_mirror c
+          ON c.business_id=a.business_id AND c.id=a.target_cycle_id
+        WHERE a.business_id=:business_id
+        ORDER BY a.created_at, a.id
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+    by_source = {}
+    for allocation in allocations:
+        by_source.setdefault(str(allocation["source_record_id"]), []).append({
+            "id": str(allocation["id"]), "target_cycle_id": str(allocation["target_cycle_id"]),
+            "source_cycle_id": allocation["source_cycle_id"], "cycle_code": allocation["cycle_code"],
+            "amount": allocation["amount"], "notes": allocation["notes"],
+        })
     items = []
-    totals = {"direct_cycle": Decimal("0"), "tank_pending": Decimal("0"), "general": Decimal("0")}
+    totals = {"direct_cycle": Decimal("0"), "tank_pending": Decimal("0"), "general": Decimal("0"),
+              "allocated": Decimal("0"), "unallocated": Decimal("0")}
     for row in rows:
         payload = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
         amount = Decimal(str(row["amount"] or 0))
-        if row["source_cycle_id"] is not None:
-            destination = "CYCLE"
+        destination = _expense_destination(row["source_cycle_id"], row["source_tank_id"])
+        expense_allocations = by_source.get(str(row["record_id"]), [])
+        allocated = sum((Decimal(str(a["amount"])) for a in expense_allocations), Decimal("0"))
+        remaining = amount - allocated
+        if destination == "CYCLE":
             totals["direct_cycle"] += amount
-        elif row["source_tank_id"] is not None:
-            destination = "TANK_PENDING"
+        elif destination == "TANK_PENDING":
             totals["tank_pending"] += amount
         else:
-            destination = "GENERAL"
             totals["general"] += amount
+        totals["allocated"] += allocated
+        totals["unallocated"] += remaining if destination != "CYCLE" else Decimal("0")
         items.append({
-            "source_id": row["source_id"],
+            "record_id": str(row["record_id"]), "source_id": row["source_id"],
             "date": row["event_date"].isoformat() if row["event_date"] else payload.get("fecha"),
-            "category_id": payload.get("categoria_id"),
-            "category_name": row["category_name"],
-            "category_active": row["category_active"],
-            "description": payload.get("descripcion"),
-            "amount": amount,
-            "provider": payload.get("proveedor"),
-            "observations": payload.get("observaciones"),
-            "source_cycle_id": row["source_cycle_id"],
-            "source_tank_id": row["source_tank_id"],
-            "destination": destination,
+            "category_id": payload.get("categoria_id"), "category_name": row["category_name"],
+            "category_active": row["category_active"], "description": payload.get("descripcion"),
+            "amount": amount, "provider": payload.get("proveedor"),
+            "observations": payload.get("observaciones"), "source_cycle_id": row["source_cycle_id"],
+            "source_tank_id": row["source_tank_id"], "destination": destination,
+            "allocations": expense_allocations, "allocated_amount": allocated,
+            "remaining_to_allocate": remaining if destination != "CYCLE" else Decimal("0"),
             "source_system": "BIOFLOC",
         })
-    return {
-        "items": items,
-        "totals": {
-            "direct_cycle": totals["direct_cycle"],
-            "tank_pending": totals["tank_pending"],
-            "general": totals["general"],
-            "total": sum(totals.values(), Decimal("0")),
-            "count": len(items),
-        },
-        "allocation_note": "Los gastos asociados a lote ya pertenecen al costo directo del ciclo. Los gastos de estanque y generales permanecen separados hasta una asignación manual. No se generan asientos contables.",
-    }
+    return {"items": items, "totals": {
+        **totals, "total": sum((totals[k] for k in ("direct_cycle","tank_pending","general")), Decimal("0")),
+        "count": len(items)},
+        "allocation_note": "Los gastos asociados a lote ya pertenecen al costo directo. Los gastos de estanque y generales pueden distribuirse manualmente entre ciclos; el total asignado no puede superar el gasto original. No se generan asientos contables."}
+
+
+@router.post("/expenses/{record_id}/allocations", summary="Asignar gasto general o de estanque a un ciclo")
+def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
+                              ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    if payload.amount <= 0 or not payload.amount.is_finite():
+        raise HTTPException(status_code=422, detail="El monto debe ser mayor que cero.")
+    try:
+        expense = db.execute(text("""
+            SELECT id, amount, source_cycle_id, source_tank_id
+            FROM biofloc_source_records
+            WHERE id=:record_id AND business_id=:business_id AND source_entity='gastos'
+            FOR UPDATE
+        """), {"record_id": record_id, "business_id": str(ctx.business_id)}).mappings().first()
+        if not expense:
+            raise HTTPException(status_code=404, detail="No se encontró el gasto sincronizado.")
+        if _expense_destination(expense["source_cycle_id"], expense["source_tank_id"]) == "CYCLE":
+            raise HTTPException(status_code=409, detail="El gasto ya está asociado a un lote y no puede distribuirse otra vez.")
+        cycle = db.execute(text("""
+            SELECT id FROM production_cycles_mirror
+            WHERE id=:cycle_id AND business_id=:business_id
+        """), {"cycle_id": payload.target_cycle_id, "business_id": str(ctx.business_id)}).first()
+        if not cycle:
+            raise HTTPException(status_code=404, detail="El ciclo destino no existe en esta empresa.")
+        allocated = db.execute(text("""
+            SELECT COALESCE(SUM(amount),0) FROM biofloc_expense_allocations
+            WHERE business_id=:business_id AND source_record_id=:record_id
+        """), {"business_id": str(ctx.business_id), "record_id": record_id}).scalar_one()
+        amount = _validate_allocation_amount(payload.amount, Decimal(str(expense["amount"] or 0)), Decimal(str(allocated)))
+        result = db.execute(text("""
+            INSERT INTO biofloc_expense_allocations
+              (business_id,source_record_id,target_cycle_id,amount,notes)
+            VALUES (:business_id,:record_id,:cycle_id,:amount,:notes)
+            RETURNING id, amount, notes, created_at
+        """), {"business_id": str(ctx.business_id), "record_id": record_id,
+               "cycle_id": payload.target_cycle_id, "amount": amount, "notes": payload.notes}).mappings().one()
+        db.commit()
+        return {"status":"CREATED", "allocation":dict(result)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No se pudo guardar la asignación; comprueba si ya existe una asignación al mismo ciclo.") from exc
+
+
+@router.put("/expenses/{record_id}/allocations/{allocation_id}", summary="Modificar asignación manual")
+def update_expense_allocation(record_id: str, allocation_id: str, payload: ExpenseAllocationUpdate,
+                              ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    if payload.amount <= 0 or not payload.amount.is_finite():
+        raise HTTPException(status_code=422, detail="El monto debe ser mayor que cero.")
+    try:
+        expense = db.execute(text("""
+            SELECT id, amount, source_cycle_id, source_tank_id FROM biofloc_source_records
+            WHERE id=:record_id AND business_id=:business_id AND source_entity='gastos' FOR UPDATE
+        """), {"record_id": record_id, "business_id": str(ctx.business_id)}).mappings().first()
+        if not expense:
+            raise HTTPException(status_code=404, detail="No se encontró el gasto.")
+        if _expense_destination(expense["source_cycle_id"], expense["source_tank_id"]) == "CYCLE":
+            raise HTTPException(status_code=409, detail="No se puede modificar la distribución de un gasto directo.")
+        current = db.execute(text("""
+            SELECT id FROM biofloc_expense_allocations
+            WHERE id=:allocation_id AND source_record_id=:record_id AND business_id=:business_id FOR UPDATE
+        """), {"allocation_id": allocation_id, "record_id": record_id,
+               "business_id": str(ctx.business_id)}).first()
+        if not current:
+            raise HTTPException(status_code=404, detail="No se encontró la asignación.")
+        others = db.execute(text("""
+            SELECT COALESCE(SUM(amount),0) FROM biofloc_expense_allocations
+            WHERE business_id=:business_id AND source_record_id=:record_id AND id<>:allocation_id
+        """), {"business_id": str(ctx.business_id), "record_id": record_id,
+               "allocation_id": allocation_id}).scalar_one()
+        amount = _validate_allocation_amount(payload.amount, Decimal(str(expense["amount"] or 0)), Decimal(str(others)))
+        result = db.execute(text("""
+            UPDATE biofloc_expense_allocations SET amount=:amount,notes=:notes,updated_at=now()
+            WHERE id=:allocation_id RETURNING id,amount,notes,updated_at
+        """), {"amount": amount, "notes": payload.notes, "allocation_id": allocation_id}).mappings().one()
+        db.commit()
+        return {"status":"UPDATED", "allocation":dict(result)}
+    except HTTPException:
+        db.rollback()
+        raise
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No se pudo actualizar la asignación.") from exc
+
+
+@router.delete("/expenses/{record_id}/allocations/{allocation_id}", summary="Eliminar asignación manual")
+def delete_expense_allocation(record_id: str, allocation_id: str,
+                              ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    result = db.execute(text("""
+        DELETE FROM biofloc_expense_allocations
+        WHERE id=:allocation_id AND source_record_id=:record_id AND business_id=:business_id
+        RETURNING id
+    """), {"allocation_id": allocation_id, "record_id": record_id,
+           "business_id": str(ctx.business_id)}).first()
+    if not result:
+        raise HTTPException(status_code=404, detail="No se encontró la asignación.")
+    db.commit()
+    return {"status":"DELETED", "allocation_id": str(result[0])}
 
 
 
