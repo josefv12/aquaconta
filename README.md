@@ -52,7 +52,14 @@ Migraciones 001–024 (incluye la versión suplementaria 009a):
 14. Obligaciones financieras, amortización y aplicaciones de pagos.
 15. Referencias explícitas y únicas para reversos contables.
 16. Restricción única para impedir reutilizar comprobantes de egreso en aplicaciones de cuotas de préstamos.
-17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.\n18. Metadatos de soportes adjuntos a comprobantes.\n19. Fecha estimada de cosecha del ciclo espejo.\n20. Rate limiting de autenticación compartido mediante PostgreSQL.\n21. Tombstones para registros Biofloc ausentes de snapshots completos.\n22. Metadatos de terceros y referencias externas de comprobantes.\n23. Deduplicación de claves foráneas equivalentes a terceros.\n24. Clasificación explícita de flujo de efectivo y cuenta de obligaciones financieras corrientes 2103.
+17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.
+18. Metadatos de soportes adjuntos a comprobantes.
+19. Fecha estimada de cosecha del ciclo espejo.
+20. Rate limiting de autenticación compartido mediante PostgreSQL.
+21. Tombstones para registros Biofloc ausentes de snapshots completos.
+22. Metadatos de terceros y referencias externas de comprobantes.
+23. Deduplicación de claves foráneas equivalentes a terceros.
+24. Clasificación explícita de flujo de efectivo y cuenta de obligaciones financieras corrientes 2103.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
