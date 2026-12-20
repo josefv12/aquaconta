@@ -1,0 +1,149 @@
+from datetime import date
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+
+from app.api.deps import AuthContext
+from app.api.integrations_biofloc import biofloc_cycle_financial
+
+
+class FakeMappings:
+    def __init__(self, row):
+        self.row = row
+
+    def first(self):
+        return self.row
+
+    def one(self):
+        return self.row
+
+    def all(self):
+        return self.row
+
+
+class FakeResult:
+    def __init__(self, row):
+        self.row = row
+
+    def mappings(self):
+        return FakeMappings(self.row)
+
+
+class FakeSession:
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.statements = []
+
+    def execute(self, statement, params=None):
+        self.statements.append((str(statement), params or {}))
+        return FakeResult(self.rows.pop(0))
+
+
+def context():
+    return AuthContext(
+        user_id=uuid4(),
+        business_id=uuid4(),
+        role="OWNER",
+        email="owner@example.test",
+    )
+
+
+def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projection():
+    mirror_id = uuid4()
+    db = FakeSession([
+        {
+            "id": mirror_id,
+            "source_cycle_id": "2",
+            "cycle_code": "LT-0000-20261014",
+            "status": "ACTIVO",
+            "stocking_date": date(2026, 10, 14),
+            "closing_date": None,
+        },
+        {
+            "direct_cost": Decimal("1088187.90"),
+            "fingerling_cost": Decimal("330000.00"),
+            "feed_cost": Decimal("353636.50"),
+            "biofloc_input_cost": Decimal("404551.40"),
+            "other_direct_cost": Decimal("0.00"),
+            "tank_cost_unallocated": Decimal("0.00"),
+            "harvested_kg": Decimal("0"),
+            "sold_kg": Decimal("0"),
+            "cost_per_kg": None,
+            "synced_at": None,
+        },
+        {
+            "cost_total": Decimal("12500.00"),
+            "revenue_total": Decimal("0.00"),
+            "month_cost": Decimal("2500.00"),
+            "month_revenue": Decimal("0.00"),
+        },
+        {"amount": Decimal("353301.20"), "movements": 17},
+        [],
+    ])
+
+    result = biofloc_cycle_financial("2", "2026-12", context(), db)
+
+    assert result["cycle"]["cycle_code"] == "LT-0000-20261014"
+    assert result["accumulated"]["biofloc_direct_cost"] == Decimal("1088187.90")
+    assert result["accumulated"]["accounting_posted_cost"] == Decimal("12500.00")
+    assert result["monthly"]["biofloc_inventory_consumption"] == Decimal("353301.20")
+    assert result["monthly"]["biofloc_issue_movements"] == 17
+    assert result["monthly"]["accounting_posted_cost"] == Decimal("2500.00")
+    assert result["projected"]["status"] == "NO_ACTIVE_CYCLE_BUDGET"
+    assert result["projected"]["budgets"] == []
+    assert result["projected"]["complete_through_harvest"] is False
+
+    accounting_sql = db.statements[2][0]
+    assert "v.status='POSTED'" in accounting_sql
+    assert "je.entry_date<=CURRENT_DATE" in accounting_sql
+    monthly_sql = db.statements[3][0]
+    assert "source_entity='movimientos_inventario'" in monthly_sql
+    assert "payload->>'tipo_movimiento_id'='2'" in monthly_sql
+
+
+def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balance():
+    mirror_id = uuid4()
+    db = FakeSession([
+        {
+            "id": mirror_id,
+            "source_cycle_id": "2",
+            "cycle_code": "LT-0000-20261014",
+            "status": "ACTIVO",
+            "stocking_date": date(2026, 10, 14),
+            "closing_date": date(2027, 2, 1),
+        },
+        None,
+        {
+            "cost_total": Decimal("0"),
+            "revenue_total": Decimal("0"),
+            "month_cost": Decimal("0"),
+            "month_revenue": Decimal("0"),
+        },
+        {"amount": Decimal("0"), "movements": 0},
+        [{
+            "id": uuid4(),
+            "name": "Alimentación ciclo",
+            "period_start": date(2026, 12, 1),
+            "period_end": date(2027, 2, 1),
+            "planned_amount": Decimal("1000000.00"),
+            "actual_amount": Decimal("200000.00"),
+        }],
+    ])
+
+    result = biofloc_cycle_financial("2", "2026-12", context(), db)
+
+    assert result["projected"]["status"] == "BUDGET_AVAILABLE"
+    assert result["projected"]["active_cycle_budget_remaining"] == Decimal("800000.00")
+    assert result["projected"]["budgets"][0]["remaining"] == Decimal("800000.00")
+    assert result["projected"]["complete_through_harvest"] is True
+
+
+def test_cycle_financial_returns_404_for_cycle_outside_business():
+    db = FakeSession([None])
+
+    with pytest.raises(HTTPException) as exc:
+        biofloc_cycle_financial("999", "2026-12", context(), db)
+
+    assert exc.value.status_code == 404
