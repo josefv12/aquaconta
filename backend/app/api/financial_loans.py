@@ -196,6 +196,8 @@ def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=De
  voucher=db.execute(text("SELECT id,third_party_id,status,voucher_type FROM accounting_vouchers WHERE id=:id AND business_id=:business_id FOR UPDATE"),{"id":str(payload.payment_voucher_id),"business_id":str(ctx.business_id)}).mappings().first()
  if not voucher or voucher["status"]!="POSTED" or voucher["voucher_type"]!="PAYMENT":raise HTTPException(status_code=409,detail="El pago debe estar respaldado por un comprobante de egreso contabilizado.")
  if str(voucher["third_party_id"])!=str(loan["lender_third_party_id"]):raise HTTPException(status_code=422,detail="El tercero del pago debe coincidir con el prestamista.")
+ already_applied=db.execute(text("SELECT 1 FROM loan_payment_applications WHERE business_id=:business_id AND payment_voucher_id=:voucher_id LIMIT 1"),{"business_id":str(ctx.business_id),"voucher_id":str(payload.payment_voucher_id)}).first()
+ if already_applied:raise HTTPException(status_code=409,detail="El comprobante de egreso ya fue aplicado a una cuota y no puede reutilizarse.")
  sums=db.execute(text("""SELECT COALESCE(SUM(principal_amount),0),COALESCE(SUM(interest_amount),0) FROM loan_payment_applications
  WHERE business_id=:business_id AND installment_id=:installment_id"""),{"business_id":str(ctx.business_id),"installment_id":str(payload.installment_id)}).one()
  if payload.principal_amount>Decimal(installment["principal_due"])-Decimal(sums[0]):raise HTTPException(status_code=409,detail="El pago supera el capital pendiente de la cuota.")
