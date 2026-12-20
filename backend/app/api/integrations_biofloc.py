@@ -100,6 +100,32 @@ def has_continuous_budget_coverage(
     return False
 
 
+def mark_missing_source_records(db: Session, business_id, run_id, entities, seen_cycle_ids) -> None:
+    """Mark rows absent from a completed source snapshot without deleting history."""
+    for entity in entities:
+        db.execute(text("""
+            UPDATE biofloc_source_records
+            SET source_missing_since=COALESCE(source_missing_since,now())
+            WHERE business_id=:business_id AND source_entity=:entity
+              AND last_seen_sync_run_id IS DISTINCT FROM :run_id
+        """), {"business_id":str(business_id),"entity":entity,"run_id":str(run_id)})
+    if seen_cycle_ids:
+        db.execute(text("""
+            UPDATE production_cycles_mirror SET source_missing_since=NULL
+            WHERE business_id=:business_id AND source_cycle_id = ANY(:source_cycle_ids)
+        """), {"business_id":str(business_id),"source_cycle_ids":list(seen_cycle_ids)})
+    db.execute(text("""
+        UPDATE production_cycles_mirror c
+        SET source_missing_since=COALESCE(c.source_missing_since,now())
+        WHERE c.business_id=:business_id
+          AND NOT EXISTS (
+            SELECT 1 FROM biofloc_source_records r
+            WHERE r.business_id=c.business_id AND r.source_entity='lotes'
+              AND r.source_cycle_id=c.source_cycle_id
+              AND r.last_seen_sync_run_id=:run_id
+          )
+    """), {"business_id":str(business_id),"run_id":str(run_id)})
+
 def _number(value):
     if value is None or value == "":
         return None
@@ -1040,11 +1066,6 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 cycle.closing_date = _as_date(lot.get("fecha_cierre"))
                 cycle.synced_at = datetime.now(timezone.utc)
         db.flush()
-        if lots:
-            db.execute(text("""
-                UPDATE production_cycles_mirror SET source_missing_since=NULL
-                WHERE business_id=:business_id AND source_cycle_id = ANY(:source_cycle_ids)
-            """), {"business_id":str(ctx.business_id),"source_cycle_ids":[str(lot["id"]) for lot in lots]})
         if has_estimated_harvest_column:
             for lot in lots:
                 db.execute(text("""
@@ -1090,24 +1111,9 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 write_count += 1
 
         # Complete source lists allow safe tombstoning; never delete history or allocations.
-        for entity in entities:
-            db.execute(text("""
-                UPDATE biofloc_source_records
-                SET source_missing_since=COALESCE(source_missing_since,now())
-                WHERE business_id=:business_id AND source_entity=:entity
-                  AND last_seen_sync_run_id IS DISTINCT FROM :run_id
-            """), {"business_id":str(ctx.business_id),"entity":entity,"run_id":str(run_id)})
-        db.execute(text("""
-            UPDATE production_cycles_mirror c
-            SET source_missing_since=COALESCE(c.source_missing_since,now())
-            WHERE c.business_id=:business_id
-              AND NOT EXISTS (
-                SELECT 1 FROM biofloc_source_records r
-                WHERE r.business_id=c.business_id AND r.source_entity='lotes'
-                  AND r.source_cycle_id=c.source_cycle_id
-                  AND r.last_seen_sync_run_id=:run_id
-              )
-        """), {"business_id":str(ctx.business_id),"run_id":str(run_id)})
+        mark_missing_source_records(
+            db, ctx.business_id, run_id, entities.keys(), [str(lot["id"]) for lot in lots]
+        )
 
         for lot in lots:
             source_id = str(lot["id"])
