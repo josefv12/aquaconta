@@ -22,3 +22,15 @@ def test_voucher_documents_migration_replaces_legacy_index_definition():
 
     assert drop_position < create_position
     assert "ON voucher_documents(business_id, voucher_id, uploaded_at DESC)" in migration
+
+
+
+def test_cycle_estimated_harvest_migration_adds_nullable_date_column():
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "019_cycle_estimated_harvest_date.sql"
+    ).read_text(encoding="utf-8")
+
+    assert "ADD COLUMN IF NOT EXISTS estimated_harvest_date DATE" in migration
+    assert "ck_production_cycles_estimated_harvest_date" in migration
