@@ -68,6 +68,8 @@ def _login_email_hash(email: str) -> str:
 def _register_login_attempt(db: Session, email: str) -> str:
     """Persist a shared, atomic per-email rate limit in PostgreSQL."""
     email_hash = _login_email_hash(email)
+    # Expired hashes are disposable; keep the shared throttle table bounded.
+    db.execute(text("DELETE FROM auth_login_rate_limits WHERE updated_at < now() - interval '1 day'"))
     row = db.execute(text("""
         INSERT INTO auth_login_rate_limits(email_hash, window_started_at, attempts)
         VALUES (:email_hash, now(), 1)
