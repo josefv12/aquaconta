@@ -510,6 +510,29 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             headers=headers,
         )
         assert general_allocation.status_code == 200, general_allocation.text
+        direct_allocation = client.post(
+            f"/api/v1/integrations/biofloc/expenses/{next(x for x in synced_expenses.json()['items'] if x['source_id'] == '701')['record_id']}/allocations",
+            json={"target_cycle_id": target_cycle_id, "amount": "20.00"},
+            headers=headers,
+        )
+        assert direct_allocation.status_code == 409
+        oversized_update = client.put(
+            f"/api/v1/integrations/biofloc/expenses/{tank_record['record_id']}/allocations/{tank_allocation.json()['allocation']['id']}",
+            json={"amount": "110.00", "notes": "No debe superar el gasto"},
+            headers=headers,
+        )
+        assert oversized_update.status_code == 422
+        valid_update = client.put(
+            f"/api/v1/integrations/biofloc/expenses/{tank_record['record_id']}/allocations/{tank_allocation.json()['allocation']['id']}",
+            json={"amount": "60.00", "notes": "Distribución actualizada"},
+            headers=headers,
+        )
+        assert valid_update.status_code == 200, valid_update.text
+        deleted_allocation = client.delete(
+            f"/api/v1/integrations/biofloc/expenses/{tank_record['record_id']}/allocations/{tank_allocation.json()['allocation']['id']}",
+            headers=headers,
+        )
+        assert deleted_allocation.status_code == 200, deleted_allocation.text
 
         # A complete second snapshot that omits a previously known source row
         # marks it missing without deleting its historical mirror.
