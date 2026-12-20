@@ -1,4 +1,5 @@
 import hmac
+from hashlib import sha256
 from datetime import date
 from zoneinfo import ZoneInfo
 from datetime import datetime, timedelta, timezone
@@ -17,6 +18,7 @@ from app.services.chart_seed import seed_default_chart
 from app.schemas.auth import BootstrapRequest, LoginRequest, TokenResponse
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
+LOGIN_LIMIT = 10
 password_hasher = PasswordHash.recommended()
 
 
@@ -59,11 +61,51 @@ def bootstrap(payload: BootstrapRequest, db: Session = Depends(get_db)) -> Token
         raise
 
 
+def _register_login_attempt(db: Session, email: str) -> str:
+    """Persist a shared, atomic per-email rate limit in PostgreSQL."""
+    email_hash = sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    row = db.execute(text("""
+        INSERT INTO auth_login_rate_limits(email_hash, window_started_at, attempts)
+        VALUES (:email_hash, now(), 1)
+        ON CONFLICT (email_hash) DO UPDATE SET
+          window_started_at = CASE
+            WHEN auth_login_rate_limits.window_started_at <= now() - interval '15 minutes' THEN now()
+            ELSE auth_login_rate_limits.window_started_at
+          END,
+          attempts = CASE
+            WHEN auth_login_rate_limits.window_started_at <= now() - interval '15 minutes' THEN 1
+            WHEN auth_login_rate_limits.blocked_until > now() THEN auth_login_rate_limits.attempts
+            ELSE auth_login_rate_limits.attempts + 1
+          END,
+          blocked_until = CASE
+            WHEN auth_login_rate_limits.window_started_at <= now() - interval '15 minutes' THEN NULL
+            WHEN auth_login_rate_limits.blocked_until > now() THEN auth_login_rate_limits.blocked_until
+            WHEN auth_login_rate_limits.attempts + 1 >= :limit THEN now() + interval '15 minutes'
+            ELSE NULL
+          END,
+          updated_at = now()
+        RETURNING attempts, blocked_until
+    """), {"email_hash": email_hash, "limit": LOGIN_LIMIT}).mappings().one()
+    db.commit()
+    blocked_until = row["blocked_until"]
+    if blocked_until is not None and blocked_until > datetime.now(timezone.utc):
+        retry_after = max(1, int((blocked_until - datetime.now(timezone.utc)).total_seconds()))
+        raise HTTPException(
+            status_code=429,
+            detail="Demasiados intentos de inicio de sesión. Intenta nuevamente más tarde.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return email_hash
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
+    email_hash = _register_login_attempt(db, payload.email)
     user = db.scalar(select(AppUser).where(func.lower(AppUser.email) == payload.email, AppUser.is_active.is_(True)))
     if user is None or not password_hasher.verify(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos.")
+    db.execute(text("DELETE FROM auth_login_rate_limits WHERE email_hash=:email_hash"), {"email_hash": email_hash})
+    db.commit()
     membership = db.scalar(select(BusinessMembership).where(BusinessMembership.user_id == user.id, BusinessMembership.is_active.is_(True)).order_by(BusinessMembership.created_at).limit(1))
     if membership is None:
         raise HTTPException(status_code=403, detail="El usuario no tiene una empresa activa asignada.")
