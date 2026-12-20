@@ -105,7 +105,7 @@ def create_loan(payload:LoanCreate,ctx:AuthContext=Depends(get_auth_context),db:
  if str(voucher["third_party_id"])!=str(payload.lender_third_party_id):raise HTTPException(status_code=422,detail="El tercero del desembolso debe coincidir con el prestamista.")
  liability=_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"2201","CREDIT")
  cash=_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"1102","DEBIT")+_voucher_balance(db,ctx.business_id,payload.disbursement_voucher_id,"1101","DEBIT")
- if liability<payload.principal_amount or cash<payload.principal_amount:raise HTTPException(status_code=422,detail="El comprobante debe reflejar el desembolso: débito a caja/bancos y crédito a obligaciones financieras por el principal.")
+ if liability!=payload.principal_amount or cash!=payload.principal_amount:raise HTTPException(status_code=422,detail="El comprobante debe reflejar exactamente el desembolso: débito a caja/bancos y crédito a obligaciones financieras por el principal.")
  entry=db.execute(text("SELECT entry_date FROM journal_entries WHERE business_id=:business_id AND voucher_id=:voucher_id"),{"business_id":str(ctx.business_id),"voucher_id":str(payload.disbursement_voucher_id)}).scalar_one()
  if entry!=payload.disbursement_date:raise HTTPException(status_code=422,detail="La fecha de desembolso debe coincidir con la fecha del comprobante.")
  payment,schedule=amortization_schedule(payload.principal_amount,payload.annual_interest_rate,payload.term_months,payload.first_due_date)
@@ -157,9 +157,9 @@ def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=De
  WHERE business_id=:business_id AND installment_id=:installment_id"""),{"business_id":str(ctx.business_id),"installment_id":str(payload.installment_id)}).one()
  if payload.principal_amount>Decimal(installment["principal_due"])-Decimal(sums[0]):raise HTTPException(status_code=409,detail="El pago supera el capital pendiente de la cuota.")
  if payload.interest_amount>Decimal(installment["interest_due"])-Decimal(sums[1]):raise HTTPException(status_code=409,detail="El pago supera los intereses pendientes de la cuota.")
- if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2201","DEBIT")<payload.principal_amount:raise HTTPException(status_code=422,detail="El comprobante no contiene débito suficiente a obligaciones financieras (2201).")
- if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"5301","DEBIT")<payload.interest_amount:raise HTTPException(status_code=422,detail="El comprobante no contiene débito suficiente a gastos financieros (5301).")
- if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1102","CREDIT")+_voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1101","CREDIT")<payload.principal_amount+payload.interest_amount:raise HTTPException(status_code=422,detail="El comprobante no refleja la salida de caja/bancos por el valor total aplicado.")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2201","DEBIT")!=payload.principal_amount:raise HTTPException(status_code=422,detail="El débito a obligaciones financieras (2201) debe coincidir exactamente con el capital aplicado.")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"5301","DEBIT")!=payload.interest_amount:raise HTTPException(status_code=422,detail="El débito a gastos financieros (5301) debe coincidir exactamente con los intereses aplicados.")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1102","CREDIT")+_voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1101","CREDIT")!=payload.principal_amount+payload.interest_amount:raise HTTPException(status_code=422,detail="La salida de caja/bancos debe coincidir exactamente con el capital más los intereses aplicados.")
  try:
   db.execute(text("""INSERT INTO loan_payment_applications(business_id,loan_id,installment_id,payment_voucher_id,principal_amount,interest_amount,memo)
   VALUES(:business_id,:loan,:installment,:voucher,:principal,:interest,:memo)"""),
