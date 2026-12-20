@@ -79,9 +79,9 @@ def list_loans(ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_
  l.first_due_date,l.principal_amount,l.annual_interest_rate,l.term_months,l.monthly_payment,l.status,
  COALESCE(paid.principal_paid,0) AS principal_paid,
  (SELECT MIN(i.due_date) FROM financial_loan_installments i
-  WHERE i.business_id=l.business_id AND i.loan_id=l.id AND i.due_date>=CURRENT_DATE
-   AND i.principal_due>COALESCE((SELECT SUM(x.principal_amount) FROM loan_payment_applications x
-    WHERE x.business_id=i.business_id AND x.installment_id=i.id),0)) AS next_due_date
+  WHERE i.business_id=l.business_id AND i.loan_id=l.id AND (i.principal_due>COALESCE((SELECT SUM(x.principal_amount) FROM loan_payment_applications x
+    WHERE x.business_id=i.business_id AND x.installment_id=i.id),0)
+   OR i.interest_due>COALESCE((SELECT SUM(x.interest_amount) FROM loan_payment_applications x WHERE x.business_id=i.business_id AND x.installment_id=i.id),0))) AS next_due_date
  FROM financial_loans l JOIN third_parties p ON p.business_id=l.business_id AND p.id=l.lender_third_party_id
  LEFT JOIN (SELECT business_id,loan_id,SUM(principal_amount) AS principal_paid
   FROM loan_payment_applications GROUP BY business_id,loan_id) paid
@@ -140,7 +140,7 @@ def get_loan(loan_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Session=D
   pp=Decimal(x["principal_paid"]);ip=Decimal(x["interest_paid"]);pd=Decimal(x["principal_due"]);it=Decimal(x["interest_due"])
   installments.append({"id":str(x["id"]),"installment_number":x["installment_number"],"due_date":x["due_date"].isoformat(),"opening_balance":str(x["opening_balance"]),"principal_due":str(pd),"interest_due":str(it),"total_due":str(x["total_due"]),"principal_paid":str(pp),"interest_paid":str(ip),"principal_pending":str(max(Decimal("0"),pd-pp)),"interest_pending":str(max(Decimal("0"),it-ip)),"status":"PAID" if pp>=pd and ip>=it else "PENDING"})
  principal_paid=sum((Decimal(x["principal_paid"]) for x in installments),Decimal("0"))
- return {"loan":{"id":str(loan["id"]),"lender_name":loan["lender_name"],"contract_reference":loan["contract_reference"],"disbursement_date":loan["disbursement_date"].isoformat(),"principal_amount":str(loan["principal_amount"]),"annual_interest_rate":str(loan["annual_interest_rate"]),"term_months":loan["term_months"],"monthly_payment":str(loan["monthly_payment"]),"status":loan["status"]},"principal_paid":str(principal_paid),"principal_outstanding":str(max(Decimal("0"),Decimal(loan["principal_amount"])-principal_paid)),"installments":installments}
+ return {"loan":{"id":str(loan["id"]),"lender_name":loan["lender_name"],"lender_third_party_id":str(loan["lender_third_party_id"]),"contract_reference":loan["contract_reference"],"disbursement_date":loan["disbursement_date"].isoformat(),"principal_amount":str(loan["principal_amount"]),"annual_interest_rate":str(loan["annual_interest_rate"]),"term_months":loan["term_months"],"monthly_payment":str(loan["monthly_payment"]),"status":loan["status"]},"principal_paid":str(principal_paid),"principal_outstanding":str(max(Decimal("0"),Decimal(loan["principal_amount"])-principal_paid)),"installments":installments}
 
 @router.post("/{loan_id}/payments",status_code=status.HTTP_201_CREATED,summary="Aplicar pago de capital e intereses")
 def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
