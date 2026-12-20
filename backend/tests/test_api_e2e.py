@@ -323,25 +323,21 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             WHERE source_entity='gastos' AND source_id='701'
         """)
         assert missing is not None
-        assert engine.connect().execute(
-            text("SELECT COUNT(*) FROM biofloc_source_records")
-        ).scalar_one() == first_count
+        assert _scalar("SELECT COUNT(*) FROM biofloc_source_records") == first_count
 
         # Reappearance clears the tombstone and does not duplicate the source row.
         source_lists["/api/v1/gastos/"] = [expense]
         third_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
         assert third_sync.status_code == 200, third_sync.text
-        restored = engine.connect().execute(text("""
+        restored = _scalar("""
             SELECT source_missing_since FROM biofloc_source_records
             WHERE source_entity='gastos' AND source_id='701'
-        """)).scalar_one()
+        """)
         assert restored is None
         assert engine.connect().execute(
             text("SELECT COUNT(*) FROM biofloc_source_records")
         ).scalar_one() == first_count
-        assert engine.connect().execute(
-            text("SELECT COUNT(*) FROM accounting_vouchers")
-        ).scalar_one() == voucher_count_before
+        assert _scalar("SELECT COUNT(*) FROM accounting_vouchers") == voucher_count_before
 
     # The CI database is disposable; leave it clean for any subsequent tests.
     with engine.begin() as connection:
