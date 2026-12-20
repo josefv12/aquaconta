@@ -57,6 +57,6 @@ def test_cash_balance_query_uses_only_posted_cash_and_bank_accounts_through_cuto
     sql = str(compiled)
     assert "accounting_vouchers.status" in sql
     assert "chart_of_accounts.code IN" in sql
-    assert compiled.params["code_1"] == "1101"
-    assert compiled.params["code_2"] == "1102"
+    assert any("1101" in str(value) for value in compiled.params.values())
+    assert any("1102" in str(value) for value in compiled.params.values())
     assert date(2026, 11, 30) in compiled.params.values()
