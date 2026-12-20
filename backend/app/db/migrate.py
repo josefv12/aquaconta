@@ -35,7 +35,18 @@ def main() -> int:
                 name = path.stem[len(version) + 1:]
                 print(f"APPLY {version}: {name}")
                 conn.execute(path.read_text(encoding="utf-8"))
-                conn.execute("INSERT INTO schema_migrations(version,name) VALUES (%s,%s)", (version, name))
+                conn.execute(
+                    "INSERT INTO schema_migrations(version,name) VALUES (%s,%s) ON CONFLICT (version) DO NOTHING",
+                    (version, name),
+                )
+                recorded = conn.execute(
+                    "SELECT name FROM schema_migrations WHERE version=%s", (version,)
+                ).fetchone()
+                if recorded is None or recorded[0] != name:
+                    raise RuntimeError(
+                        f"Migration {version} was recorded with an unexpected name: "
+                        f"{recorded[0] if recorded else 'missing'}"
+                    )
     print("Migration check complete.")
     return 0
 
