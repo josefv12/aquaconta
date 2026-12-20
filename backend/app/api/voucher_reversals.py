@@ -20,6 +20,9 @@ class VoucherReversalCreate(BaseModel):
   if len(self.reason.strip())<3:raise ValueError("El motivo debe tener al menos tres caracteres.")
   return self
 
+def validate_reversal_date(original_date:date,reversal_date:date)->None:
+ if reversal_date<original_date:raise ValueError("La fecha de reversión no puede ser anterior a la fecha del comprobante original.")
+
 def _reversal_lines(lines:list[JournalEntryLine])->list[dict]:
  return [{"account_id":line.account_id,"production_cycle_id":line.production_cycle_id,"memo":line.memo,
           "debit":Decimal(line.credit),"credit":Decimal(line.debit)} for line in lines]
@@ -45,7 +48,8 @@ def reverse_voucher(voucher_id:UUID,payload:VoucherReversalCreate,ctx:AuthContex
   raise HTTPException(status_code=409,detail="El comprobante está vinculado a cartera, préstamos o conciliaciones. Desvincula o corrige primero el auxiliar correspondiente para conservar la trazabilidad.")
  entry=db.scalar(select(JournalEntry).where(JournalEntry.business_id==ctx.business_id,JournalEntry.voucher_id==voucher_id).with_for_update())
  if entry is None:raise HTTPException(status_code=409,detail="El comprobante no tiene asiento contable para revertir.")
- if payload.entry_date<entry.entry_date:raise HTTPException(status_code=422,detail="La fecha de reversión no puede ser anterior a la fecha del comprobante original.")
+ try:validate_reversal_date(entry.entry_date,payload.entry_date)
+ except ValueError as exc:raise HTTPException(status_code=422,detail=str(exc)) from exc
  period=db.scalar(select(AccountingPeriod).where(AccountingPeriod.business_id==ctx.business_id,AccountingPeriod.period_year==payload.entry_date.year,AccountingPeriod.period_month==payload.entry_date.month).with_for_update())
  if period is None or period.status not in {"OPEN","REOPENED"}:raise HTTPException(status_code=409,detail="No existe un periodo abierto para la fecha de reversión.")
  lines=list(db.scalars(select(JournalEntryLine).where(JournalEntryLine.business_id==ctx.business_id,JournalEntryLine.journal_entry_id==entry.id).order_by(JournalEntryLine.line_number)).all())
