@@ -61,7 +61,7 @@ def test_unlinked_issues_from_other_cycles_do_not_invalidate_this_cycle_trace():
 
     result = biofloc_cycle_cost_trace("2", FakeContext(), db)
 
-    assert result["reconciliation"]["unlinked_issue_movements"] == 4
+    assert result["reconciliation"]["unlinked_issue_movements_global"] == 4
     assert result["reconciliation"]["difference"] == Decimal("-80.00")
     assert result["reconciliation"]["cycle_trace_complete"] is False
 
