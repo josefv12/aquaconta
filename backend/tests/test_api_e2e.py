@@ -402,7 +402,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert cycle_budget.status_code == 201, cycle_budget.text
         cycle_budget_id = cycle_budget.json()["id"]
         cycle_budget_line = client.post(f"/api/v1/budgets/{cycle_budget_id}/lines", json={
-            "account_id": accounts["5301"]["id"],
+            "account_id": accounts["5201"]["id"],
             "production_cycle_id": cycle["id"],
             "planned_amount": "1000.00",
             "notes": "Presupuesto de costos del ciclo",
