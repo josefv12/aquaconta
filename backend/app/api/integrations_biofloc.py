@@ -229,6 +229,11 @@ def _is_active_cycle(status) -> bool:
     return str(status or "").strip().upper() == "ACTIVO"
 
 
+def _validate_tank_allocation(source_tank_id, target_tank_id) -> None:
+    if source_tank_id is not None and str(source_tank_id) != str(target_tank_id):
+        raise ValueError("Un gasto asociado a un estanque solo puede distribuirse entre ciclos de ese mismo estanque.")
+
+
 @router.get("/expenses", summary="Gastos sincronizados desde Biofloc")
 def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     rows = db.execute(text("""
@@ -313,11 +318,15 @@ def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
         if _expense_destination(expense["source_cycle_id"], expense["source_tank_id"]) == "CYCLE":
             raise HTTPException(status_code=409, detail="El gasto ya está asociado a un lote y no puede distribuirse otra vez.")
         cycle = db.execute(text("""
-            SELECT id, status FROM production_cycles_mirror
+            SELECT id, status, source_tank_id FROM production_cycles_mirror
             WHERE id=:cycle_id AND business_id=:business_id
         """), {"cycle_id": payload.target_cycle_id, "business_id": str(ctx.business_id)}).mappings().first()
         if not cycle or not _is_active_cycle(cycle["status"]):
             raise HTTPException(status_code=409, detail="El ciclo destino debe estar activo para recibir una distribución.")
+        try:
+            _validate_tank_allocation(expense["source_tank_id"], cycle["source_tank_id"])
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         allocated = db.execute(text("""
             SELECT COALESCE(SUM(amount),0) FROM biofloc_expense_allocations
             WHERE business_id=:business_id AND source_record_id=:record_id
