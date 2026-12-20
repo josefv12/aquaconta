@@ -349,7 +349,8 @@ function CycleFinancialOverview({token}:{token:string}) {
         <div className="dashboard-period-summary">
           <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div>
           <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
-          <div><span>Cosecha estimada (Biofloc)</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
+          <div><span>Cosecha objetivo AquaConta (20 semanas)</span><b>{view.projected.harvest_target_date||'Sin fecha de siembra'}</b></div>
+          <div><span>Estimación de Biofloc (6 meses)</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
           <div><span>Fecha de cierre real</span><b>{view.projected.cycle_closing_date||'Pendiente'}</b></div>
           <div><span>Cobertura presupuestal hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
         </div>
