@@ -35,10 +35,11 @@ class ChartOfAccount(Base):
     normal_balance: Mapped[str] = mapped_column(String(1), nullable=False)
     parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     liquidity_classification: Mapped[str | None] = mapped_column(String(16))
+    cash_flow_activity: Mapped[str] = mapped_column(String(16), nullable=False, default="OPERATING")
     is_inventory: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_postable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    __table_args__ = (UniqueConstraint("business_id", "code"), UniqueConstraint("business_id", "id"), ForeignKeyConstraint(["business_id", "parent_id"], ["chart_of_accounts.business_id", "chart_of_accounts.id"]), CheckConstraint("account_type IN ('ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE','PRODUCTION_COST','COST_OF_SALES')"), CheckConstraint("normal_balance IN ('D','C')"), CheckConstraint("liquidity_classification IS NULL OR liquidity_classification IN ('CURRENT','NON_CURRENT')"), CheckConstraint("account_type IN ('ASSET','LIABILITY') OR (liquidity_classification IS NULL AND is_inventory = FALSE)"))
+    __table_args__ = (UniqueConstraint("business_id", "code"), UniqueConstraint("business_id", "id"), ForeignKeyConstraint(["business_id", "parent_id"], ["chart_of_accounts.business_id", "chart_of_accounts.id"]), CheckConstraint("account_type IN ('ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE','PRODUCTION_COST','COST_OF_SALES')"), CheckConstraint("normal_balance IN ('D','C')"), CheckConstraint("liquidity_classification IS NULL OR liquidity_classification IN ('CURRENT','NON_CURRENT')"), CheckConstraint("cash_flow_activity IN ('OPERATING','INVESTING','FINANCING')"), CheckConstraint("account_type IN ('ASSET','LIABILITY') OR (liquidity_classification IS NULL AND is_inventory = FALSE)"))
 
 class ProductionCycleMirror(Base):
     __tablename__ = "production_cycles_mirror"
