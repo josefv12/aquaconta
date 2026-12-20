@@ -50,6 +50,7 @@ class ProductionCycleMirror(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     stocking_date: Mapped[date | None] = mapped_column(Date)
     closing_date: Mapped[date | None] = mapped_column(Date)
+    estimated_harvest_date: Mapped[date | None] = mapped_column(Date)
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     __table_args__ = (UniqueConstraint("business_id", "source_cycle_id"), UniqueConstraint("business_id", "id"))
 
