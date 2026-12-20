@@ -1,10 +1,11 @@
-from decimal import Decimal
+from datetime import date\nfrom decimal import Decimal
 from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
 from app.api.reports import (
     balance_sheet_amount,
+    cash_balance_query,
     income_statement_lines_query,
     profit_loss_amount,
 )
@@ -46,3 +47,15 @@ def test_income_statement_query_excludes_annual_closing_vouchers():
     compiled = statement.compile(dialect=postgresql.dialect())
     assert "accounting_vouchers.voucher_type !=" in str(compiled)
     assert "CLOSING" in compiled.params.values()
+
+
+
+def test_cash_balance_query_uses_only_posted_cash_and_bank_accounts_through_cutoff():
+    statement = cash_balance_query(uuid4(), date(2026, 11, 30))
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "accounting_vouchers.status" in sql
+    assert "chart_of_accounts.code IN" in sql
+    assert compiled.params["code_1"] == "1101"
+    assert compiled.params["code_2"] == "1102"
+    assert date(2026, 11, 30) in compiled.params.values()
