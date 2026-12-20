@@ -22,4 +22,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: cd frontend && npm install && npm run build
+      - run: cd frontend && npm install
+      - run: cd frontend && npm audit --audit-level=moderate
+      - run: cd frontend && npm run build
