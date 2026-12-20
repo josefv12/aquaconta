@@ -63,6 +63,11 @@ def amortization_schedule(principal:Decimal,annual_rate:Decimal,months:int,first
   balance=(balance-principal_due).quantize(CENT,rounding=ROUND_HALF_UP)
  return payment,rows
 
+def _account_movement(debit:Decimal,credit:Decimal,side:str)->Decimal:
+ if side=="DEBIT": return debit-credit
+ if side=="CREDIT": return credit-debit
+ raise ValueError("side debe ser DEBIT o CREDIT")
+
 def _voucher_balance(db:Session,business_id:UUID,voucher_id:UUID,code:str,side:str):
  row=db.execute(text("""SELECT COALESCE(SUM(l.debit),0) AS debit,COALESCE(SUM(l.credit),0) AS credit
  FROM journal_entry_lines l JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
@@ -70,7 +75,7 @@ def _voucher_balance(db:Session,business_id:UUID,voucher_id:UUID,code:str,side:s
  JOIN chart_of_accounts a ON a.business_id=l.business_id AND a.id=l.account_id
  WHERE l.business_id=:business_id AND v.id=:voucher_id AND v.status='POSTED' AND a.code=:code"""),
  {"business_id":str(business_id),"voucher_id":str(voucher_id),"code":code}).mappings().one()
- return Decimal(row["debit"] or 0) if side=="DEBIT" else Decimal(row["credit"] or 0)
+ return _account_movement(Decimal(row["debit"] or 0),Decimal(row["credit"] or 0),side)
 
 @router.get("",summary="Listar obligaciones financieras")
 def list_loans(ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
