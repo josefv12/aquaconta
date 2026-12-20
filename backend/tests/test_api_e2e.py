@@ -185,6 +185,52 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         portion = client.get(f"/api/v1/financial-loans/current-portion?as_of_date={today.isoformat()}", headers=headers)
         assert portion.status_code == 200, portion.text
         assert portion.json()["ledger_reclassification_posted"] is False
+        assert Decimal(portion.json()["pending_reclassification"]) > 0
+
+        reclassification = client.post(
+            f"/api/v1/financial-loans/current-portion/reclassify?as_of_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert reclassification.status_code == 201, reclassification.text
+        assert reclassification.json()["status"] == "DRAFT_CREATED"
+        assert reclassification.json()["debit_account"] == "2201"
+        assert reclassification.json()["credit_account"] == "2103"
+        reclassification_post = client.post(
+            f"/api/v1/vouchers/{reclassification.json()['voucher_id']}/post",
+            headers=headers,
+        )
+        assert reclassification_post.status_code == 200, reclassification_post.text
+        portion_after_reclass = client.get(
+            f"/api/v1/financial-loans/current-portion?as_of_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert portion_after_reclass.status_code == 200, portion_after_reclass.text
+        assert portion_after_reclass.json()["ledger_reclassification_posted"] is True
+
+        # A payment after reclassification can debit the current liability account 2103.
+        second = loan_detail.json()["installments"][1]
+        second_principal = second["principal_due"]
+        second_interest = second["interest_due"]
+        second_total = str((Decimal(second_principal) + Decimal(second_interest)).quantize(Decimal("0.01")))
+        second_payment_voucher = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("2103", second_principal, "0", "Abono capital corriente"),
+             ("5301", second_interest, "0", "Interés"),
+             ("1102", "0", second_total, "Pago banco")],
+            "Pago segunda cuota E2E", "PAYMENT", lender_id,
+        )
+        second_payment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
+            "installment_id": second["id"], "payment_voucher_id": second_payment_voucher,
+            "principal_amount": second_principal, "interest_amount": second_interest,
+            "memo": "Segunda cuota E2E",
+        }, headers=headers)
+        assert second_payment.status_code == 201, second_payment.text
+        portion_after_payment = client.get(
+            f"/api/v1/financial-loans/current-portion?as_of_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert portion_after_payment.status_code == 200, portion_after_payment.text
+        assert portion_after_payment.json()["ledger_reclassification_posted"] is True
 
         # Budget creation, activation, and execution report.
         budget = client.post("/api/v1/budgets", json={
@@ -252,6 +298,8 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         )
         assert cash_flow.status_code == 200, cash_flow.text
         assert cash_flow.json()["is_reconciled"] is True
+        assert cash_flow.json()["is_fully_classified"] is False
+        assert cash_flow.json()["unclassified_entries"]
 
         readiness = client.get(f"/api/v1/periods/annual-close-readiness/{today.year}", headers=headers)
         assert readiness.status_code == 200, readiness.text
