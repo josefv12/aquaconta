@@ -35,7 +35,7 @@ def create_account(payload: AccountCreate, ctx: AuthContext = Depends(get_auth_c
     return account
 
 
-@router.patch("/{account_id}/classification", response_model=AccountOut, summary="Actualizar clasificación de liquidez e inventario")
+@router.patch("/{account_id}/classification", response_model=AccountOut, summary="Actualizar clasificación de flujo de efectivo, liquidez e inventario")
 def update_account_classification(
     account_id: UUID,
     payload: AccountClassificationUpdate,
@@ -50,15 +50,16 @@ def update_account_classification(
     ))
     if account is None:
         raise HTTPException(status_code=404, detail="La cuenta contable no existe en esta empresa.")
-    if account.account_type not in {"ASSET", "LIABILITY"}:
-        raise HTTPException(status_code=422, detail="La clasificación de liquidez solo aplica a activos y pasivos.")
     changes = payload.model_dump(exclude_unset=True)
-    new_inventory = changes.get("is_inventory", account.is_inventory)
-    if new_inventory and account.account_type != "ASSET":
-        raise HTTPException(status_code=422, detail="Solo una cuenta de activo puede marcarse como inventario.")
-    new_classification = changes.get("liquidity_classification", account.liquidity_classification)
-    if new_classification is None:
-        raise HTTPException(status_code=422, detail="La cuenta debe tener clasificación corriente o no corriente.")
+    if account.account_type in {"ASSET", "LIABILITY"}:
+        new_inventory = changes.get("is_inventory", account.is_inventory)
+        if new_inventory and account.account_type != "ASSET":
+            raise HTTPException(status_code=422, detail="Solo una cuenta de activo puede marcarse como inventario.")
+        new_classification = changes.get("liquidity_classification", account.liquidity_classification)
+        if new_classification is None:
+            raise HTTPException(status_code=422, detail="La cuenta debe tener clasificación corriente o no corriente.")
+    elif "liquidity_classification" in changes or "is_inventory" in changes:
+        raise HTTPException(status_code=422, detail="La liquidez y el inventario solo aplican a activos y pasivos.")
     for field, value in changes.items():
         setattr(account, field, value)
     try:
