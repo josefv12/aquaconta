@@ -184,7 +184,7 @@ test('cycle financial view uses Biofloc harvest estimate and keeps operational/a
   await page.getByRole('button', { name: 'Ciclos productivos' }).click()
 
   await expect(page.getByRole('heading', { name: 'Finanzas del ciclo' })).toBeVisible()
-  await expect(page.getByText('LT-0000-20261014').first()).toBeVisible()
+  await expect(page.locator('select option:checked').first()).toHaveText('LT-0000-20261014 · ACTIVO')
   await expect(page.getByText('Fecha objetivo usada para proyección')).toBeVisible()
   await expect(page.getByText('2027-04-14').first()).toBeVisible()
   await expect(page.getByText('Costo operativo acumulado')).toBeVisible()
