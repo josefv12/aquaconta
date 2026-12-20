@@ -17,3 +17,6 @@ CREATE TABLE IF NOT EXISTS third_parties (
     CONSTRAINT uq_third_parties_document UNIQUE (business_id, document_type, document_number),
     CONSTRAINT ck_third_parties_type CHECK (party_type IN ('CUSTOMER','SUPPLIER','EMPLOYEE','OTHER'))
 );
+
+CREATE INDEX IF NOT EXISTS ix_third_parties_business_name
+    ON third_parties(business_id, display_name);
