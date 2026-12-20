@@ -222,7 +222,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             client, headers, period_id, today, accounts,
             [("2103", second_principal, "0", "Abono capital corriente"),
              ("5301", second_interest, "0", "Interés"),
-             ("1102", "0", second_total, "Pago banco")],
+             ("1101", "0", second_total, "Pago caja")],
             "Pago segunda cuota E2E", "PAYMENT", lender_id,
         )
         second_payment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
