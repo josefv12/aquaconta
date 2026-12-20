@@ -51,5 +51,5 @@ export default function ReportsPage({token}:{token:string}){
   </>}
  </>
 }
-function Metric({title,value,note,tone}:{title:string;value:string;note:string;tone:string}){return <div className={'metric-card '+tone}><span>{title}</span><strong>{value}</strong><small>{note}</small></div>}
+function Metric({title,value,note,tone}:{title:string;value:string;note:string;tone:string}){return <div className={'metric-card report-metric '+tone}><div className="metric-top"><span>{title}</span></div><strong>{value}</strong><small>{note}</small></div>}
 function ReportTable({title,rows,columns,labels,moneyColumns=[]}:{title:string;rows:any[];columns:string[];labels:string[];moneyColumns?:string[]}){return <section className="panel report-table-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{rows.length} registros</p></div></div>{!rows.length?<div className="table-empty">No hay movimientos para los filtros seleccionados.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr>{labels.map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.account_id||row.entry_id||row.voucher_number||i}>{columns.map(col=><td key={col}>{moneyColumns.includes(col)?money.format(Number(row[col]||0)):String(row[col]??'—')}</td>)}</tr>)}</tbody></table></div>}</section>}
