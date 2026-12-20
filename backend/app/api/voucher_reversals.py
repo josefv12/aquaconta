@@ -2,7 +2,7 @@ from datetime import date,datetime,timezone
 from decimal import Decimal
 from uuid import UUID
 from fastapi import APIRouter,Depends,HTTPException,status
-from pydantic import BaseModel,Field
+from pydantic import BaseModel,Field,model_validator
 from sqlalchemy import func,select,text
 from sqlalchemy.orm import Session
 from app.api.deps import AuthContext,get_auth_context
@@ -15,6 +15,10 @@ WRITE_ROLES={"OWNER","ADMIN","ACCOUNTANT"}
 class VoucherReversalCreate(BaseModel):
  entry_date:date
  reason:str=Field(min_length=3,max_length=500)
+ @model_validator(mode="after")
+ def valid_reason(self):
+  if len(self.reason.strip())<3:raise ValueError("El motivo debe tener al menos tres caracteres.")
+  return self
 
 def _reversal_lines(lines:list[JournalEntryLine])->list[dict]:
  return [{"account_id":line.account_id,"production_cycle_id":line.production_cycle_id,"memo":line.memo,
@@ -26,6 +30,7 @@ def reverse_voucher(voucher_id:UUID,payload:VoucherReversalCreate,ctx:AuthContex
  original=db.scalar(select(Voucher).where(Voucher.id==voucher_id,Voucher.business_id==ctx.business_id).with_for_update())
  if original is None:raise HTTPException(status_code=404,detail="Comprobante no encontrado.")
  if original.status!="POSTED":raise HTTPException(status_code=409,detail="Solo se pueden revertir comprobantes contabilizados que no hayan sido revertidos.")
+ if original.voucher_type in {"REVERSAL","CLOSING"}:raise HTTPException(status_code=409,detail="Los comprobantes de reversión o cierre no se pueden revertir desde este flujo.")
  linked=db.execute(text("""
  SELECT
   (SELECT COUNT(*) FROM financial_documents WHERE business_id=:business_id AND source_voucher_id=:voucher_id)
