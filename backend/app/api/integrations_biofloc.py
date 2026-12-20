@@ -1292,11 +1292,18 @@ def biofloc_cycle_financial(
     db: Session = Depends(get_db),
 ):
     cycle = db.execute(text("""
-        SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date,
-               NULLIF(to_jsonb(production_cycles_mirror)->>'estimated_harvest_date','')::date AS estimated_harvest_date,
+        SELECT c.id, c.source_cycle_id, c.cycle_code, c.status, c.stocking_date, c.closing_date,
+               COALESCE(
+                 NULLIF(to_jsonb(c)->>'estimated_harvest_date','')::date,
+                 NULLIF(l.payload->>'fecha_estimada_cosecha','')::date
+               ) AS estimated_harvest_date,
                CURRENT_DATE AS today
-        FROM production_cycles_mirror
-        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+        FROM production_cycles_mirror c
+        LEFT JOIN biofloc_source_records l
+          ON l.business_id=c.business_id
+         AND l.source_entity='lotes'
+         AND l.source_id=c.source_cycle_id
+        WHERE c.business_id=:business_id AND c.source_cycle_id=:cycle_id
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
     if not cycle:
         raise HTTPException(status_code=404, detail="No existe el ciclo sincronizado.")
