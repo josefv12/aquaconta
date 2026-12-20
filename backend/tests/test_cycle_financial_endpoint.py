@@ -77,11 +77,15 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
         },
         {
             "cost_total": Decimal("12500.00"),
+            "cost_of_sales": Decimal("0.00"),
+            "production_cost": Decimal("10000.00"),
+            "operating_expenses": Decimal("2500.00"),
             "revenue_total": Decimal("0.00"),
             "month_cost": Decimal("2500.00"),
             "month_revenue": Decimal("0.00"),
         },
         {"amount": Decimal("353301.20"), "movements": 17},
+        {"amount": Decimal("150.00"), "movements": 2},
         [],
     ])
 
@@ -121,10 +125,14 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
         None,
         {
             "cost_total": Decimal("0"),
+            "cost_of_sales": Decimal("0"),
+            "production_cost": Decimal("0"),
+            "operating_expenses": Decimal("0"),
             "revenue_total": Decimal("0"),
             "month_cost": Decimal("0"),
             "month_revenue": Decimal("0"),
         },
+        {"amount": Decimal("0"), "movements": 0},
         {"amount": Decimal("0"), "movements": 0},
         [{
             "id": uuid4(),
