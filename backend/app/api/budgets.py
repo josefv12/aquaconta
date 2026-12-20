@@ -34,6 +34,23 @@ class BudgetStatusUpdate(BaseModel):
 def budget_variance(planned:Decimal,actual:Decimal,account_type:str)->Decimal:
  return actual-planned if account_type=="REVENUE" else planned-actual
 
+def budget_periods_overlap(start_a:date,end_a:date,start_b:date,end_b:date)->bool:
+ return start_a<=end_b and start_b<=end_a
+
+def budget_scopes_overlap(cycle_a:UUID|None,cycle_b:UUID|None)->bool:
+ return cycle_a is None or cycle_b is None or cycle_a==cycle_b
+
+def find_active_budget_conflict(candidate_lines:list[dict],active_lines:list[dict],period_start:date,period_end:date)->dict|None:
+ for candidate in candidate_lines:
+  for active in active_lines:
+   if candidate["account_id"]!=active["account_id"]:
+    continue
+   if not budget_scopes_overlap(candidate["production_cycle_id"],active["production_cycle_id"]):
+    continue
+   if budget_periods_overlap(period_start,period_end,active["period_start"],active["period_end"]):
+    return active
+ return None
+
 def _write(ctx:AuthContext):
  if ctx.role not in WRITE_ROLES:raise HTTPException(status_code=403,detail="No tienes permisos para modificar presupuestos.")
 
@@ -118,6 +135,28 @@ def update_budget_status(budget_id:UUID,payload:BudgetStatusUpdate,ctx:AuthConte
   count=db.execute(text("SELECT COUNT(*) FROM financial_budget_lines WHERE business_id=:business_id AND budget_id=:id"),{"business_id":str(ctx.business_id),"id":str(budget_id)}).scalar_one()
   if not count:raise HTTPException(status_code=409,detail="Agrega al menos un rubro antes de activar el presupuesto.")
   if b["status"]=="CLOSED":raise HTTPException(status_code=409,detail="Un presupuesto cerrado no se puede reactivar.")
+  # Serialize activations per business so two concurrent requests cannot both
+  # pass the overlap check and create active budgets for the same account/scope.
+  db.execute(
+   text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key,0))"),
+   {"lock_key":f"aquaconta-budget-activation:{ctx.business_id}"},
+  )
+  candidate_lines=db.execute(text("""
+   SELECT account_id,production_cycle_id FROM financial_budget_lines
+   WHERE business_id=:business_id AND budget_id=:budget_id
+  """),{"business_id":str(ctx.business_id),"budget_id":str(budget_id)}).mappings().all()
+  active_lines=db.execute(text("""
+   SELECT b.id AS budget_id,b.name,b.period_start,b.period_end,l.account_id,l.production_cycle_id
+   FROM financial_budgets b
+   JOIN financial_budget_lines l ON l.business_id=b.business_id AND l.budget_id=b.id
+   WHERE b.business_id=:business_id AND b.status='ACTIVE' AND b.id<>:budget_id
+  """),{"business_id":str(ctx.business_id),"budget_id":str(budget_id)}).mappings().all()
+  conflict=find_active_budget_conflict(candidate_lines,active_lines,b["period_start"],b["period_end"])
+  if conflict:
+   raise HTTPException(
+    status_code=409,
+    detail=f"El presupuesto se cruza con el presupuesto activo '{conflict['name']}' para una cuenta y alcance que ya tienen cobertura en ese período.",
+   )
  if payload.status=="CLOSED" and b["status"]!="ACTIVE":raise HTTPException(status_code=409,detail="Solo se pueden cerrar presupuestos activos.")
  db.execute(text("UPDATE financial_budgets SET status=:status WHERE id=:id AND business_id=:business_id"),{"status":payload.status,"id":str(budget_id),"business_id":str(ctx.business_id)})
  db.commit()
