@@ -29,7 +29,7 @@ class _Database:
         self.statement = None
         self.params = None
 
-    def execute(self, statement, params):
+    def execute(self, statement, params=None):
         self.statement = str(statement)
         self.params = params
         return _Result(self.row)
