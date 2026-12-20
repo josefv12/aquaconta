@@ -1,8 +1,10 @@
 from datetime import timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from datetime import datetime
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.db.session import engine
@@ -148,7 +150,7 @@ def test_authenticated_accounting_workflows_end_to_end():
         first = loan_detail.json()["installments"][0]
         principal = first["principal_due"]
         interest = first["interest_due"]
-        total_payment = str(float(principal) + float(interest))
+        total_payment = str((Decimal(principal) + Decimal(interest)).quantize(Decimal("0.01")))
         payment_voucher = _posted_voucher(
             client, headers, period_id, today, accounts,
             [("2201", principal, "0", "Abono capital"),
@@ -193,7 +195,7 @@ def test_authenticated_accounting_workflows_end_to_end():
             "account_id": bank_account_id,
             "period_start": today.isoformat(), "period_end": today.isoformat(),
             "opening_balance": "0.00",
-            "closing_balance": str(1200 - float(total_payment)),
+            "closing_balance": str((Decimal("1200.00") - Decimal(total_payment)).quantize(Decimal("0.01"))),
             "notes": "Conciliación sintética E2E",
         }, headers=headers)
         assert reconciliation.status_code == 201, reconciliation.text
