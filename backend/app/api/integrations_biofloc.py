@@ -1043,3 +1043,155 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(status_code=502, detail=f"Falló la sincronización Biofloc: {type(exc).__name__}") from exc
+
+
+@router.get("/cycles/{source_cycle_id}/financial", summary="Perspectivas financieras acumulada, mensual y proyectada de un ciclo")
+def biofloc_cycle_financial(
+    source_cycle_id: str,
+    month: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+):
+    cycle = db.execute(text("""
+        SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date
+        FROM production_cycles_mirror
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="No existe el ciclo sincronizado.")
+
+    month_start = date.fromisoformat(month + "-01")
+    if month_start.month == 12:
+        month_end = date(month_start.year + 1, 1, 1)
+    else:
+        month_end = date(month_start.year, month_start.month + 1, 1)
+
+    snapshot = db.execute(text("""
+        SELECT direct_cost, fingerling_cost, feed_cost, biofloc_input_cost,
+               other_direct_cost, tank_cost_unallocated, harvested_kg, sold_kg,
+               cost_per_kg, synced_at
+        FROM biofloc_cycle_cost_snapshots
+        WHERE business_id=:business_id AND source_cycle_id=:cycle_id
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
+
+    accounting = db.execute(text("""
+        SELECT
+          COALESCE(SUM(CASE WHEN a.account_type IN ('EXPENSE','PRODUCTION_COST','COST_OF_SALES')
+                            THEN jl.debit-jl.credit ELSE 0 END),0) AS cost_total,
+          COALESCE(SUM(CASE WHEN a.account_type='REVENUE'
+                            THEN jl.credit-jl.debit ELSE 0 END),0) AS revenue_total,
+          COALESCE(SUM(CASE WHEN je.entry_date>=:month_start AND je.entry_date<:month_end
+                            AND a.account_type IN ('EXPENSE','PRODUCTION_COST','COST_OF_SALES')
+                            THEN jl.debit-jl.credit ELSE 0 END),0) AS month_cost,
+          COALESCE(SUM(CASE WHEN je.entry_date>=:month_start AND je.entry_date<:month_end
+                            AND a.account_type='REVENUE'
+                            THEN jl.credit-jl.debit ELSE 0 END),0) AS month_revenue
+        FROM journal_entry_lines jl
+        JOIN journal_entries je ON je.business_id=jl.business_id AND je.id=jl.journal_entry_id
+        JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
+        JOIN chart_of_accounts a ON a.business_id=jl.business_id AND a.id=jl.account_id
+        WHERE jl.business_id=:business_id AND jl.production_cycle_id=:mirror_id
+          AND v.status='POSTED'
+    """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
+           "month_start": month_start, "month_end": month_end}).mappings().one()
+
+    monthly_operational = db.execute(text("""
+        SELECT COALESCE(SUM(amount),0) AS amount, COUNT(*)::int AS movements
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='movimientos_inventario'
+          AND source_cycle_id=:cycle_id AND payload->>'tipo_movimiento_id'='2'
+          AND event_date>=:month_start AND event_date<:month_end
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id,
+           "month_start": month_start, "month_end": month_end}).mappings().one()
+
+    budgets = db.execute(text("""
+        SELECT b.id, b.name, b.period_start, b.period_end,
+               SUM(l.planned_amount) AS planned_amount,
+               SUM(COALESCE(actual.amount,0)) AS actual_amount
+        FROM financial_budgets b
+        JOIN financial_budget_lines l
+          ON l.business_id=b.business_id AND l.budget_id=b.id
+        LEFT JOIN LATERAL (
+            SELECT SUM(jl.debit-jl.credit) AS amount
+            FROM journal_entry_lines jl
+            JOIN journal_entries je ON je.business_id=jl.business_id AND je.id=jl.journal_entry_id
+            JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
+            WHERE jl.business_id=l.business_id AND jl.account_id=l.account_id
+              AND jl.production_cycle_id=l.production_cycle_id
+              AND je.entry_date>=b.period_start
+              AND je.entry_date<LEAST(b.period_end + 1, CURRENT_DATE + 1)
+              AND v.status='POSTED'
+        ) actual ON TRUE
+        WHERE b.business_id=:business_id AND b.status='ACTIVE'
+          AND l.production_cycle_id=:mirror_id AND b.period_end>=CURRENT_DATE
+        GROUP BY b.id,b.name,b.period_start,b.period_end
+        ORDER BY b.period_start,b.name
+    """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"])}).mappings().all()
+
+    budget_items = []
+    remaining_budget = Decimal("0")
+    budget_coverage_end = None
+    for row in budgets:
+        planned = Decimal(str(row["planned_amount"] or 0))
+        actual = Decimal(str(row["actual_amount"] or 0))
+        remaining = max(Decimal("0"), planned - actual)
+        remaining_budget += remaining
+        budget_coverage_end = max(budget_coverage_end, row["period_end"]) if budget_coverage_end else row["period_end"]
+        budget_items.append({
+            "name": row["name"],
+            "period_start": row["period_start"].isoformat(),
+            "period_end": row["period_end"].isoformat(),
+            "planned_amount": planned,
+            "actual_posted": actual,
+            "remaining": remaining,
+        })
+
+    direct = Decimal(str(snapshot["direct_cost"] or 0)) if snapshot else Decimal("0")
+    month_operational = Decimal(str(monthly_operational["amount"] or 0))
+    accounting_cost = Decimal(str(accounting["cost_total"] or 0))
+    accounting_revenue = Decimal(str(accounting["revenue_total"] or 0))
+    month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
+    month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
+    has_budget = bool(budget_items)
+    return {
+        "cycle": {
+            "id": str(cycle["id"]),
+            "source_cycle_id": cycle["source_cycle_id"],
+            "cycle_code": cycle["cycle_code"],
+            "status": cycle["status"],
+            "stocking_date": cycle["stocking_date"].isoformat() if cycle["stocking_date"] else None,
+            "closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
+        },
+        "month": month,
+        "accumulated": {
+            "biofloc_direct_cost": direct,
+            "accounting_posted_cost": accounting_cost,
+            "accounting_posted_revenue": accounting_revenue,
+            "harvested_kg": snapshot["harvested_kg"] if snapshot else None,
+            "sold_kg": snapshot["sold_kg"] if snapshot else None,
+            "cost_per_kg": snapshot["cost_per_kg"] if snapshot else None,
+            "cost_components": {
+                "fingerlings": snapshot["fingerling_cost"] if snapshot else 0,
+                "feed": snapshot["feed_cost"] if snapshot else 0,
+                "biofloc_inputs": snapshot["biofloc_input_cost"] if snapshot else 0,
+                "other_direct": snapshot["other_direct_cost"] if snapshot else 0,
+                "tank_unallocated": snapshot["tank_cost_unallocated"] if snapshot else 0,
+            },
+            "cost_snapshot_at": snapshot["synced_at"].isoformat() if snapshot and snapshot["synced_at"] else None,
+        },
+        "monthly": {
+            "biofloc_inventory_consumption": month_operational,
+            "biofloc_issue_movements": monthly_operational["movements"],
+            "accounting_posted_cost": month_accounting_cost,
+            "accounting_posted_revenue": month_accounting_revenue,
+        },
+        "projected": {
+            "status": "BUDGET_AVAILABLE" if has_budget else "NO_ACTIVE_CYCLE_BUDGET",
+            "active_cycle_budget_remaining": remaining_budget,
+            "budgets": budget_items,
+            "budget_coverage_end": budget_coverage_end.isoformat() if budget_coverage_end else None,
+            "cycle_closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
+            "complete_through_harvest": bool(has_budget and cycle["closing_date"] and budget_coverage_end and budget_coverage_end >= cycle["closing_date"]),
+            "note": "La proyección usa únicamente presupuestos ACTIVOS asociados a este ciclo y descuenta su ejecución contable contabilizada. El costo operativo espejo de Biofloc se presenta por separado: no se suma automáticamente al gasto contable para evitar doble contabilización.",
+        },
+    }
