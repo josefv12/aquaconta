@@ -29,7 +29,7 @@ const status = {
     status: 'SUCCEEDED',
     started_at: '2026-12-19T19:56:03Z',
     finished_at: '2026-12-19T19:56:05Z',
-    records_read: 707,
+    records_read: 706,
     records_written: 707,
     error_summary: null,
   },
