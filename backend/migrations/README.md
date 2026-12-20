@@ -13,3 +13,5 @@ Historial: 001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación d
 
 
 La creación de períodos mensuales y el cierre anual se implementan en la API y no requieren una migración adicional. El cierre anual genera un comprobante contable inmutable y cierra diciembre en la misma transacción; verificar previamente el endpoint de disponibilidad y no ejecutar en producción sin respaldo y revisión del ejercicio.
+
+- La creación de conciliaciones bloquea la fila de la cuenta de caja/bancos mientras valida períodos superpuestos, serializando solicitudes concurrentes para la misma cuenta.
