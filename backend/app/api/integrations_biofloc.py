@@ -94,6 +94,17 @@ def _as_date(value):
         return None
 
 
+def _seeded_fish_count(lot_payload: dict) -> int:
+    """Prefer the actual seeded count, including an explicit zero."""
+    value = lot_payload.get("cantidad_sembrada")
+    if value is None:
+        value = lot_payload.get("cantidad_prevista")
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def cycle_harvest_target_date(
     stocking_date: date | None,
     actual_closing_date: date | None,
@@ -436,7 +447,7 @@ def biofloc_cycle_production(
     if not lot:
         raise HTTPException(status_code=404, detail="No existe el lote sincronizado.")
     lot_payload = lot["payload"] if isinstance(lot["payload"],dict) else json.loads(lot["payload"])
-    seeded = int(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0)
+    seeded = _seeded_fish_count(lot_payload)
     biometrics = db.execute(text("""
         SELECT source_id,event_date,payload FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='biometrias' AND source_cycle_id=:cycle_id
