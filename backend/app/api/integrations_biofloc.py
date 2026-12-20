@@ -2,7 +2,7 @@ import json
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -907,7 +907,7 @@ def biofloc_inventory_valuation(
                 issues.append({"movement_id": movement_id, "reason": "Salida superior a la existencia disponible."})
                 continue
             average = state["value"] / state["quantity"] if state["quantity"] else Decimal("0")
-            calculated_amount = average * qty
+            calculated_amount = (average * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             state["quantity"] -= qty
             state["value"] -= calculated_amount
             state["issued_quantity"] += qty
