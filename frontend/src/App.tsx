@@ -349,8 +349,8 @@ function CycleFinancialOverview({token}:{token:string}) {
         <div className="dashboard-period-summary">
           <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div>
           <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
-          <div><span>Fecha estimada de cierre</span><b>{view.projected.cycle_closing_date||'No informada'}</b></div>
-          <div><span>Cobertura hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
+          <div><span>Fecha de cierre registrada</span><b>{view.projected.cycle_closing_date||'Pendiente de registrar'}</b></div>
+          <div><span>Cobertura presupuestal hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
         </div>
         {!view.projected.budgets.length?<div className="empty-state"><b>No hay presupuesto activo para este ciclo.</b><span>Registra un presupuesto y asigna sus rubros al ciclo en el módulo Presupuestos. No se estiman gastos futuros sin una base aprobada.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Presupuesto</th><th>Periodo</th><th>Planeado</th><th>Ejecutado contable</th><th>Saldo</th></tr></thead><tbody>{view.projected.budgets.map((b,i)=><tr key={b.name+i}><td>{b.name}</td><td>{b.period_start} – {b.period_end}</td><td>{money.format(Number(b.planned_amount))}</td><td>{money.format(Number(b.actual_posted))}</td><td>{money.format(Number(b.remaining))}</td></tr>)}</tbody></table></div>}
         <p className="cash-note">{view.projected.note}</p>
