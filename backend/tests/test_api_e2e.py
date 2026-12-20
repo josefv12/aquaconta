@@ -334,9 +334,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             WHERE source_entity='gastos' AND source_id='701'
         """)
         assert restored is None
-        assert engine.connect().execute(
-            text("SELECT COUNT(*) FROM biofloc_source_records")
-        ).scalar_one() == first_count
+        assert _scalar("SELECT COUNT(*) FROM biofloc_source_records") == first_count
         assert _scalar("SELECT COUNT(*) FROM accounting_vouchers") == voucher_count_before
 
     # The CI database is disposable; leave it clean for any subsequent tests.
