@@ -1223,7 +1223,7 @@ def biofloc_cycle_financial(
         WHERE jl.business_id=:business_id AND jl.production_cycle_id=:mirror_id
           AND je.entry_date>=COALESCE(:stocking_date, DATE '1900-01-01')
           AND je.entry_date<=CURRENT_DATE
-          AND v.status='POSTED'
+          AND v.status IN ('POSTED','REVERSED')
     """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
            "stocking_date": cycle["stocking_date"],
            "month_start": month_start, "month_end": month_end}).mappings().one()
@@ -1256,7 +1256,7 @@ def biofloc_cycle_financial(
               AND jl.production_cycle_id=l.production_cycle_id
               AND je.entry_date>=b.period_start
               AND je.entry_date<LEAST(b.period_end + 1, CURRENT_DATE + 1)
-              AND v.status='POSTED'
+              AND v.status IN ('POSTED','REVERSED')
         ) actual ON TRUE
         WHERE b.business_id=:business_id AND b.status='ACTIVE'
           AND l.production_cycle_id=:mirror_id AND b.period_end>=CURRENT_DATE
