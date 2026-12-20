@@ -35,7 +35,7 @@ export default function ManualExpensesPage({ token }: { token: string }) {
   const costAccounts = accounts.filter(a => a.is_active && a.is_postable && (a.account_type === 'EXPENSE' || a.account_type === 'PRODUCTION_COST'))
   const cashAccounts = accounts.filter(a => a.is_active && a.is_postable && ['1101', '1102'].includes(a.code))
   const total = lines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0)
-  const cycleNames = useMemo(() => new Map(cycles.map(c => [c.id, c.cycle_code])), [cycles])
+  const cycleNames = useMemo(() => new Map<string, string>(cycles.map(c => [c.id, c.cycle_code] as [string, string])), [cycles])
   const costAccountIds = useMemo(() => new Set(costAccounts.map(a => a.id)), [costAccounts])
   const recentExpenses = vouchers.filter(v => v.lines.some(line => Number(line.debit) > 0 && costAccountIds.has(line.account_id))).slice(0, 20)
 
