@@ -425,10 +425,9 @@ def balance_sheet(
         signed = balance_sheet_amount(row.account_type, debit, credit)
         if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
             if row.entry_date >= year_start:
-                current_result += (
-                    credit - debit if row.account_type == "REVENUE"
-                    else debit - credit
-                )
+                # Net result is always revenue credits minus P&L debits.
+                # Expense/cost debits must reduce, not increase, equity.
+                current_result += credit - debit
             continue
         if row.code == "3301":
             continue
@@ -678,7 +677,8 @@ def financial_indicators(
     for row in ytd_rows:
         if row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
             debit, credit = Decimal(row.debit), Decimal(row.credit)
-            ytd_result += credit - debit if row.account_type == "REVENUE" else debit - credit
+            # Revenue credits increase equity; expense and cost debits reduce it.
+            ytd_result += credit - debit
     equity = equity_before_result + ytd_result
 
     # La clasificación de liquidez se define en cada cuenta, no se infiere del código.
