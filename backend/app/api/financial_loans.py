@@ -77,13 +77,16 @@ def list_loans(ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_
  rows=db.execute(text("""
  SELECT l.id,l.contract_reference,l.lender_third_party_id,p.display_name AS lender_name,l.disbursement_date,
  l.first_due_date,l.principal_amount,l.annual_interest_rate,l.term_months,l.monthly_payment,l.status,
- COALESCE(SUM(a.principal_amount),0) AS principal_paid,
- MIN(i.due_date) FILTER(WHERE i.due_date>=CURRENT_DATE AND i.principal_due>COALESCE((
-  SELECT SUM(x.principal_amount) FROM loan_payment_applications x WHERE x.business_id=i.business_id AND x.installment_id=i.id),0)) AS next_due_date
+ COALESCE(paid.principal_paid,0) AS principal_paid,
+ (SELECT MIN(i.due_date) FROM financial_loan_installments i
+  WHERE i.business_id=l.business_id AND i.loan_id=l.id AND i.due_date>=CURRENT_DATE
+   AND i.principal_due>COALESCE((SELECT SUM(x.principal_amount) FROM loan_payment_applications x
+    WHERE x.business_id=i.business_id AND x.installment_id=i.id),0)) AS next_due_date
  FROM financial_loans l JOIN third_parties p ON p.business_id=l.business_id AND p.id=l.lender_third_party_id
- LEFT JOIN loan_payment_applications a ON a.business_id=l.business_id AND a.loan_id=l.id
- LEFT JOIN financial_loan_installments i ON i.business_id=l.business_id AND i.loan_id=l.id
- WHERE l.business_id=:business_id GROUP BY l.id,p.display_name ORDER BY l.disbursement_date DESC
+ LEFT JOIN (SELECT business_id,loan_id,SUM(principal_amount) AS principal_paid
+  FROM loan_payment_applications GROUP BY business_id,loan_id) paid
+ ON paid.business_id=l.business_id AND paid.loan_id=l.id
+ WHERE l.business_id=:business_id ORDER BY l.disbursement_date DESC
  """),{"business_id":str(ctx.business_id)}).mappings().all()
  return [{**dict(x),"id":str(x["id"]),"lender_third_party_id":str(x["lender_third_party_id"]),
  "disbursement_date":x["disbursement_date"].isoformat(),"first_due_date":x["first_due_date"].isoformat(),
@@ -161,11 +164,15 @@ def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=De
   db.execute(text("""INSERT INTO loan_payment_applications(business_id,loan_id,installment_id,payment_voucher_id,principal_amount,interest_amount,memo)
   VALUES(:business_id,:loan,:installment,:voucher,:principal,:interest,:memo)"""),
   {"business_id":str(ctx.business_id),"loan":str(loan_id),"installment":str(payload.installment_id),"voucher":str(payload.payment_voucher_id),"principal":payload.principal_amount,"interest":payload.interest_amount,"memo":payload.memo})
-  remaining=db.execute(text("""SELECT COALESCE(SUM(i.principal_due),0)-COALESCE(SUM(a.principal_amount),0)
-  FROM financial_loan_installments i LEFT JOIN loan_payment_applications a
-  ON a.business_id=i.business_id AND a.installment_id=i.id
-  WHERE i.business_id=:business_id AND i.loan_id=:loan_id"""),{"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).scalar_one()
-  if Decimal(remaining)<=0:db.execute(text("UPDATE financial_loans SET status='PAID' WHERE id=:id AND business_id=:business_id"),{"id":str(loan_id),"business_id":str(ctx.business_id)})
+  remaining=db.execute(text("""SELECT
+  (SELECT COALESCE(SUM(principal_due),0) FROM financial_loan_installments WHERE business_id=:business_id AND loan_id=:loan_id)
+  -(SELECT COALESCE(SUM(principal_amount),0) FROM loan_payment_applications WHERE business_id=:business_id AND loan_id=:loan_id)"""),
+  {"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).scalar_one()
+  interest_remaining=db.execute(text("""SELECT
+  (SELECT COALESCE(SUM(interest_due),0) FROM financial_loan_installments WHERE business_id=:business_id AND loan_id=:loan_id)
+  -(SELECT COALESCE(SUM(interest_amount),0) FROM loan_payment_applications WHERE business_id=:business_id AND loan_id=:loan_id)"""),
+  {"business_id":str(ctx.business_id),"loan_id":str(loan_id)}).scalar_one()
+  if Decimal(remaining)<=0 and Decimal(interest_remaining)<=0:db.execute(text("UPDATE financial_loans SET status='PAID' WHERE id=:id AND business_id=:business_id"),{"id":str(loan_id),"business_id":str(ctx.business_id)})
   db.commit()
  except Exception as exc:
   db.rollback();raise HTTPException(status_code=409,detail="No fue posible aplicar el pago; revisa que el comprobante no esté usado en otra aplicación.") from exc
