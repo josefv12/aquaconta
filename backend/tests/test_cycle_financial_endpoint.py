@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.deps import AuthContext
-from app.api.integrations_biofloc import biofloc_cycle_financial
+from app.api.integrations_biofloc import biofloc_cycle_financial, has_continuous_budget_coverage
 
 
 class FakeMappings:
@@ -60,6 +60,7 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
             "status": "ACTIVO",
             "stocking_date": date(2026, 10, 14),
             "closing_date": None,
+            "today": date(2026, 12, 20),
         },
         {
             "direct_cost": Decimal("1088187.90"),
@@ -113,6 +114,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "status": "ACTIVO",
             "stocking_date": date(2026, 10, 14),
             "closing_date": date(2027, 2, 1),
+            "today": date(2026, 12, 20),
         },
         None,
         {
@@ -147,3 +149,28 @@ def test_cycle_financial_returns_404_for_cycle_outside_business():
         biofloc_cycle_financial("999", "2026-12", context(), db)
 
     assert exc.value.status_code == 404
+
+
+
+def test_budget_coverage_is_incomplete_when_there_is_a_gap_before_harvest():
+    periods = [
+        (date(2026, 12, 1), date(2027, 1, 15)),
+        (date(2027, 1, 17), date(2027, 2, 1)),
+    ]
+    assert not has_continuous_budget_coverage(
+        periods, date(2026, 12, 20), date(2027, 2, 1)
+    )
+
+
+def test_budget_coverage_is_incomplete_when_first_budget_starts_in_future():
+    periods = [(date(2027, 1, 1), date(2027, 2, 1))]
+    assert not has_continuous_budget_coverage(
+        periods, date(2026, 12, 20), date(2027, 2, 1)
+    )
+
+
+def test_budget_coverage_requires_a_known_harvest_date():
+    periods = [(date(2026, 12, 1), date(2027, 2, 1))]
+    assert not has_continuous_budget_coverage(
+        periods, date(2026, 12, 20), None
+    )
