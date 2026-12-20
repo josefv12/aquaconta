@@ -58,7 +58,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación CI del commit `6657071`: backend y frontend aprobados; compilación backend, suite de pruebas, auditoría npm y build TypeScript/Vite completados correctamente.
+- Última verificación CI del commit `f42c2e0`: backend y frontend aprobados; compilación backend, 98 pruebas backend, auditoría npm y build TypeScript/Vite completados correctamente. El commit intermedio `f05bd68` tuvo una prueba incorrecta que fue retirada; no forma parte del estado actual.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
