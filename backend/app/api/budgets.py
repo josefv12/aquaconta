@@ -112,7 +112,7 @@ def add_budget_line(budget_id:UUID,payload:BudgetLineCreate,ctx:AuthContext=Depe
  if not account or account["account_type"] not in {"REVENUE","EXPENSE","PRODUCTION_COST","COST_OF_SALES"}:raise HTTPException(status_code=422,detail="El rubro debe ser una cuenta activa de ingresos, gastos o costos.")
  overlap=db.execute(text("""SELECT id FROM financial_budget_lines
   WHERE business_id=:business_id AND budget_id=:budget_id AND account_id=:account_id
-  AND (production_cycle_id IS NULL OR :cycle IS NULL OR production_cycle_id=:cycle) LIMIT 1"""),
+  AND (production_cycle_id IS NULL OR CAST(:cycle AS UUID) IS NULL OR production_cycle_id=CAST(:cycle AS UUID)) LIMIT 1"""),
   {"business_id":str(ctx.business_id),"budget_id":str(budget_id),"account_id":str(payload.account_id),
    "cycle":str(payload.production_cycle_id) if payload.production_cycle_id else None}).first()
  if overlap:raise HTTPException(status_code=409,detail="Ya existe un rubro para esa cuenta en el mismo alcance general o ciclo; evita duplicar la ejecución.")
