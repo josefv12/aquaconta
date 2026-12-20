@@ -309,7 +309,6 @@ function CycleFinancialOverview({token}:{token:string}) {
   }
   useEffect(()=>{void loadCycles()},[token])
   useEffect(()=>{if(cycleId)void loadFinancial(cycleId,month)},[cycleId,month,token])
-  const cycle=cycles.find(x=>x.source_cycle_id===cycleId)
   return <section className="panel cycle-financial-panel">
     <div className="panel-heading"><div><h2>Finanzas del ciclo</h2><p>Consulta separada de costos operativos, movimientos contables y presupuesto.</p></div><span className="muted-tag">Acumulado · mensual · proyectado</span></div>
     <div className="voucher-meta">
