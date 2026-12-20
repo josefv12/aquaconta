@@ -376,6 +376,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             headers=headers,
         )
         assert balance_sheet.status_code == 200, balance_sheet.text
+        print("BALANCE_SHEET_DIAGNOSTIC", balance_sheet.json())
         assert balance_sheet.json()["is_balanced"] is True, balance_sheet.json()
         assert balance_sheet.json()["accounting_equation_difference"] == "0.00"
 
