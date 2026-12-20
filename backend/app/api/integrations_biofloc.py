@@ -997,13 +997,17 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         VALUES (:business_id,'BIOFLOC','FULL_READ_ONLY','RUNNING') RETURNING id
     """), {"business_id": str(ctx.business_id)}).scalar_one()
     db.commit()
-    # Serialize full snapshots per company. A transaction-scoped advisory lock
-    # prevents two syncs from interleaving upserts and publishing partial runs.
-    sync_locked = db.execute(
+    # Pin a dedicated connection for the session-level advisory lock. The
+    # request Session commits several times; acquiring the lock on that Session
+    # could return its connection to the pool before the matching unlock.
+    lock_connection = db.get_bind().connect()
+    sync_locked = lock_connection.execute(
         text("SELECT pg_try_advisory_lock(hashtextextended(:lock_key,0))"),
         {"lock_key": f"aquaconta-biofloc-sync:{ctx.business_id}"},
     ).scalar_one()
+    lock_connection.commit()
     if not sync_locked:
+        lock_connection.close()
         db.execute(text("""
             UPDATE integration_sync_runs
             SET status='FAILED', finished_at=now(),
@@ -1012,7 +1016,6 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         """), {"run_id": str(run_id)})
         db.commit()
         raise HTTPException(status_code=409, detail="Ya existe una sincronización Biofloc en ejecución. Intenta nuevamente cuando termine.")
-    db.commit()
     read_count = 0
     write_count = 0
     try:
@@ -1190,13 +1193,15 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         # Session-level lock survives the commits above and is always released
         # before the request-scoped SQLAlchemy session returns to the pool.
         try:
-            db.execute(
+            lock_connection.execute(
                 text("SELECT pg_advisory_unlock(hashtextextended(:lock_key,0))"),
                 {"lock_key": f"aquaconta-biofloc-sync:{ctx.business_id}"},
             )
-            db.commit()
+            lock_connection.commit()
         except Exception:
-            db.rollback()
+            lock_connection.rollback()
+        finally:
+            lock_connection.close()
 
 
 @router.get("/cycles/{source_cycle_id}/financial", summary="Perspectivas financieras acumulada, mensual y proyectada de un ciclo")
