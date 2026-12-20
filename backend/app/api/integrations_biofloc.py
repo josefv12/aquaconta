@@ -92,10 +92,13 @@ def _as_date(value):
 def cycle_harvest_target_date(
     stocking_date: date | None,
     actual_closing_date: date | None,
+    source_estimated_harvest_date: date | None = None,
 ) -> date | None:
-    """Use the actual close when present; otherwise AquaConta's 20-week target."""
+    """Prefer the source's estimate; use the 20-week target only as a fallback."""
     if actual_closing_date is not None:
         return actual_closing_date
+    if source_estimated_harvest_date is not None:
+        return source_estimated_harvest_date
     if stocking_date is None:
         return None
     return stocking_date + timedelta(weeks=AQUACONTA_TARGET_CYCLE_WEEKS)
@@ -1418,7 +1421,7 @@ def biofloc_cycle_financial(
     month_accounting_net_result = month_accounting_revenue - month_accounting_cost
     has_budget = bool(budget_items)
     harvest_target_date = cycle_harvest_target_date(
-        cycle["stocking_date"], cycle["closing_date"]
+        cycle["stocking_date"], cycle["closing_date"], cycle["estimated_harvest_date"]
     )
     complete_through_harvest = has_continuous_budget_coverage(
         [(row["period_start"], row["period_end"]) for row in budgets],
