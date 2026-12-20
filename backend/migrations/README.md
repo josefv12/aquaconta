@@ -20,9 +20,9 @@ Las versiones suplementarias con sufijo, como `009a`, se ordenan entre `009` y `
 
 ## Estado de Neon productivo — 20 de diciembre de 2026
 
-Las migraciones suplementarias `009a`, `018` y `019` fueron aplicadas en una sola transacción a la rama principal de Neon después de crear el respaldo `aquaconta-preprod-backup-20261220` (`br-hidden-hat-aw29crb8`). La verificación posterior confirmó 20 versiones registradas (001–019, incluyendo 009a), las restricciones e índices de terceros y soportes, y la columna `production_cycles_mirror.estimated_harvest_date`.
+Las migraciones suplementarias `009a`, `018` y `019` fueron aplicadas en una sola transacción a la rama principal de Neon después de crear el respaldo `aquaconta-preprod-backup-20261220` (`br-hidden-hat-aw29crb8`). La verificación posterior confirmó 24 versiones registradas (001–024, incluyendo 009a), las restricciones e índices de terceros y soportes, y la columna `production_cycles_mirror.estimated_harvest_date`.
 
-Los registros contables y los 706 registros espejo observados se conservaron. No se crearon asientos, pagos, préstamos, conciliaciones ni cierres ficticios. La tabla de soportes conservó sus dos filas existentes. La migración 022 completa la cadena reproducible para `third_party_id` y `external_reference` de comprobantes, columnas requeridas por el modelo y que estaban presentes en el entorno productivo pero faltaban en el bootstrap limpio. La 023 evita conservar dos claves foráneas equivalentes en bases que ya tenían la restricción con nombre legado. La aplicación de estas migraciones no equivale a una certificación contable ni sustituye las pruebas E2E autenticadas.
+Los registros contables y los 706 registros espejo observados se conservaron. No se crearon asientos, pagos, préstamos, conciliaciones ni cierres ficticios. La tabla de soportes conservó sus dos filas existentes. La migración 022 completa la cadena reproducible para `third_party_id` y `external_reference` de comprobantes, columnas requeridas por el modelo y que estaban presentes en el entorno productivo pero faltaban en el bootstrap limpio. La 023 evita conservar dos claves foráneas equivalentes en bases que ya tenían la restricción con nombre legado. La 024 agregó clasificación de flujo de efectivo y la cuenta 2103 de obligaciones financieras corrientes; fue aplicada y verificada después de crear el respaldo aquaconta-pre-024-backup-20261220 (br-rapid-shape-awhxdfbo). La aplicación de estas migraciones no equivale a una certificación contable ni sustituye las pruebas E2E autenticadas.
 
 ## Reglas de integración Biofloc
 
@@ -34,3 +34,8 @@ La sincronización no inventa paginación cuando los endpoints de origen no la o
 ## Migración 024 — clasificación de flujo y deuda corriente
 
 La migración 024 agrega `cash_flow_activity` al plan de cuentas (`OPERATING`, `INVESTING`, `FINANCING`), asigna una clasificación inicial por naturaleza/código y crea la cuenta 2103 de obligaciones financieras corrientes por empresa. Las cuentas creadas posteriormente deben indicar actividad de flujo de efectivo explícita. Los comprobantes con contrapartidas de varias actividades no se reparten proporcionalmente: el informe los conserva como no clasificados y solicita revisión.
+
+
+## Estado de migración 024 — 20 de diciembre de 2026
+
+La migración 024 también fue aplicada en staging (br-plain-truth-awzbphee) y producción (br-hidden-hall-awx34z68). Verificación en ambos entornos: versión 024 registrada, columna chart_of_accounts.cash_flow_activity presente, una cuenta 2103 por empresa y cero cuentas sin clasificación. En producción se confirmó que permanecen 1 empresa, 1 usuario, 1 comprobante, 1 asiento, 2 líneas contables y 706 registros espejo Biofloc; no se crearon movimientos financieros. El respaldo pre-024 conserva la versión 023 y los mismos recuentos anteriores.
