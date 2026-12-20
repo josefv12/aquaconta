@@ -210,6 +210,8 @@ def current_portion(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db
 @router.post("/current-portion/reclassify",status_code=status.HTTP_201_CREATED,summary="Preparar comprobante borrador de reclasificación de deuda")
 def prepare_current_portion_reclassification(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
  _write(ctx)
+ if as_of_date>date.today():
+  raise HTTPException(status_code=422,detail="La reclasificación no puede prepararse con fecha futura.")
  total=_current_portion_total(db,ctx.business_id,as_of_date)
  current_balance=_ledger_account_balance(db,ctx.business_id,"2103",as_of_date)
  delta=(total-current_balance).quantize(CENT,rounding=ROUND_HALF_UP)
