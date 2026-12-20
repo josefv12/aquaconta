@@ -209,7 +209,7 @@ def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session =
 @router.post("/expenses/{record_id}/allocations", summary="Asignar gasto general o de estanque a un ciclo")
 def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
                               ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    if payload.amount <= 0 or not payload.amount.is_finite():
+    if not payload.amount.is_finite() or payload.amount <= 0:
         raise HTTPException(status_code=422, detail="El monto debe ser mayor que cero.")
     try:
         expense = db.execute(text("""
