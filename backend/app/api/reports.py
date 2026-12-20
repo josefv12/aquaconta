@@ -75,6 +75,11 @@ def posted_lines_query(business_id: UUID):
     )
 
 
+def income_statement_lines_query(business_id: UUID):
+    """Exclude annual closing entries from period performance reports."""
+    return posted_lines_query(business_id).where(Voucher.voucher_type != "CLOSING")
+
+
 @router.get("/trial-balance", summary="Balance de prueba por período")
 def trial_balance(
     accounting_period_id: UUID,
@@ -310,7 +315,7 @@ def income_statement(
         raise HTTPException(status_code=422, detail="La fecha final no puede ser anterior a la inicial.")
 
     rows = db.execute(
-        posted_lines_query(ctx.business_id)
+        income_statement_lines_query(ctx.business_id)
         .where(JournalEntry.entry_date >= start_date, JournalEntry.entry_date <= end_date)
         .order_by(ChartOfAccount.code, JournalEntry.entry_date)
     ).all()
@@ -648,7 +653,7 @@ def financial_indicators(
 
     # Resultado del período: mismas reglas y categorías del Estado de Resultados.
     result_rows = db.execute(
-        posted_lines_query(ctx.business_id)
+        income_statement_lines_query(ctx.business_id)
         .where(JournalEntry.entry_date >= start_date, JournalEntry.entry_date <= end_date)
     ).all()
     result_totals = {
@@ -660,7 +665,7 @@ def financial_indicators(
     for row in result_rows:
         if row.account_type in result_totals:
             debit, credit = Decimal(row.debit), Decimal(row.credit)
-            amount = credit - debit if row.normal_balance == "C" else debit - credit
+            amount = profit_loss_amount(row.account_type, debit, credit)
             result_totals[row.account_type] += amount
 
     revenue = result_totals["REVENUE"]
