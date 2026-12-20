@@ -85,6 +85,18 @@ def test_authenticated_accounting_workflows_end_to_end():
         )
         assert reversal.status_code == 201, reversal.text
         assert reversal.json()["reversal_status"] == "POSTED"
+        # A reversed original remains in the immutable ledger with its counter-entry.
+        trial_after_reversal = client.get(
+            f"/api/v1/reports/trial-balance?accounting_period_id={period_id}", headers=headers
+        )
+        assert trial_after_reversal.status_code == 200, trial_after_reversal.text
+        cash_line = next(x for x in trial_after_reversal.json()["accounts"] if x["code"] == "1101")
+        assert cash_line["debit"] == "1000.00"
+        assert cash_line["credit"] == "1000.00"
+        assert cash_line["balance"] == "0.00"
+        cash_after_reversal = client.get("/api/v1/cash-accounts", headers=headers)
+        assert cash_after_reversal.status_code == 200, cash_after_reversal.text
+        assert next(x for x in cash_after_reversal.json()["accounts"] if x["code"] == "1101")["balance"] == "0.00"
 
         # Third parties, accounts receivable, receipt application, and balances.
         customer = client.post("/api/v1/third-parties", json={
