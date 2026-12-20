@@ -629,6 +629,67 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert inventory_kardex.status_code == 200, inventory_kardex.text
         assert inventory_kardex.json()["checks"]["movement_count"] == 1
 
+        # Full annual close on a completed historical exercise (2025).
+        historical_periods = {}
+        for month in range(1, 13):
+            created_period = client.post(
+                "/api/v1/periods",
+                json={"year": 2025, "month": month},
+                headers=headers,
+            )
+            assert created_period.status_code == 201, created_period.text
+            historical_periods[month] = created_period.json()["id"]
+
+        historical_december = date(2025, 12, 15)
+        _posted_voucher(
+            client, headers, historical_periods[12], historical_december, accounts,
+            [("1101", "1000.00", "0", "Aporte recibido"),
+             ("4101", "0", "1000.00", "Ingreso del ejercicio")],
+            "Ingreso histórico para cierre anual E2E", "RECEIPT",
+        )
+        for month in range(1, 12):
+            closed = client.post(
+                f"/api/v1/periods/{historical_periods[month]}/close",
+                headers=headers,
+            )
+            assert closed.status_code == 200, closed.text
+            assert closed.json()["status"] == "CLOSED"
+
+        historical_readiness = client.get(
+            "/api/v1/periods/annual-close-readiness/2025",
+            headers=headers,
+        )
+        assert historical_readiness.status_code == 200, historical_readiness.text
+        assert historical_readiness.json()["ready"] is True
+        assert historical_readiness.json()["annual_result_before_close"] == "1000.00"
+
+        annual_close = client.post("/api/v1/periods/annual-close/2025", headers=headers)
+        assert annual_close.status_code == 201, annual_close.text
+        assert annual_close.json()["status"] == "POSTED"
+        assert annual_close.json()["annual_result"] == "1000.00"
+        assert annual_close.json()["result_transferred_to_account"] == "3201"
+        assert annual_close.json()["period_december_status"] == "CLOSED"
+
+        repeated_annual_close = client.post("/api/v1/periods/annual-close/2025", headers=headers)
+        assert repeated_annual_close.status_code == 409
+        closed_balance_sheet = client.get(
+            "/api/v1/reports/balance-sheet?as_of_date=2025-12-31",
+            headers=headers,
+        )
+        assert closed_balance_sheet.status_code == 200, closed_balance_sheet.text
+        assert closed_balance_sheet.json()["is_balanced"] is True
+        assert closed_balance_sheet.json()["current_year_result"] == "0.00"
+        assert closed_balance_sheet.json()["total_assets"] == "1000.00"
+        assert closed_balance_sheet.json()["total_equity"] == "1000.00"
+
+        closed_income_statement = client.get(
+            "/api/v1/reports/income-statement?start_date=2025-01-01&end_date=2025-12-31",
+            headers=headers,
+        )
+        assert closed_income_statement.status_code == 200, closed_income_statement.text
+        assert closed_income_statement.json()["revenue"] == "1000.00"
+        assert closed_income_statement.json()["net_result"] == "1000.00"
+
     # The CI database is disposable; leave it clean for any subsequent tests.
     with engine.begin() as connection:
         connection.execute(text("""
