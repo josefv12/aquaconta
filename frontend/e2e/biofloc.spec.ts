@@ -130,7 +130,7 @@ test.beforeEach(async ({ page }) => {
       body: JSON.stringify({
         cycle_code: cycle.cycle_code,
         cost_components: { fingerling_cost: '330000', feed_cost: '353636.50', biofloc_input_cost: '404551.40', other_direct_cost: '0', tank_cost_unallocated: '0' },
-        reconciliation: { source_snapshot_direct_cost: '1088187.90', traced_inventory_issue_cost: '1088187.90', difference: '0', all_issue_movements: 332, unlinked_issue_movements: 0, cycle_trace_complete: true },
+        reconciliation: { source_snapshot_direct_cost: '1088187.90', traced_inventory_issue_cost: '1088187.90', difference: '0', all_issue_movements: 332, unlinked_issue_movements_global: 0, cycle_trace_complete: true },
         harvested_kg: '0', sold_kg: '0', cost_per_kg: null, movement_detail: [],
       }),
     })
