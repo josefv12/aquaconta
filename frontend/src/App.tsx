@@ -292,12 +292,12 @@ function CycleFinancialOverview({token}:{token:string}) {
       setCycles(available)
       const chosen=available.find(x=>String(x.status||'').toUpperCase()==='ACTIVO')||available[0]
       if(chosen)setCycleId(current=>available.some(x=>x.source_cycle_id===current)?current:chosen.source_cycle_id)
-      else setCycleId('')
-    }catch(e){setError(e instanceof Error?e.message:'Error consultando ciclos.')}
+      else {setCycleId('');setView(null)}
+    }catch(e){setError(e instanceof Error?e.message:'Error consultando ciclos.');setView(null)}
     finally{setLoading(false)}
   }
   async function loadFinancial(id:string,selectedMonth:string){
-    if(!id)return
+    if(!id){setView(null);return}
     setLoading(true);setError('')
     try{
       const response=await fetch(API_URL+'/integrations/biofloc/cycles/'+encodeURIComponent(id)+'/financial?month='+selectedMonth,{headers:{Authorization:'Bearer '+token}})
@@ -356,8 +356,8 @@ function CycleFinancialOverview({token}:{token:string}) {
         <div className="dashboard-period-summary">
           <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div><div><span>Costo total proyectado a cosecha</span><b>{view.projected.projected_total_cost_at_harvest===null?'No calculable: cobertura incompleta':money.format(Number(view.projected.projected_total_cost_at_harvest))}</b></div>
           <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
-          <div><span>Cosecha objetivo AquaConta (20 semanas)</span><b>{view.projected.harvest_target_date||'Sin fecha de siembra'}</b></div>
-          <div><span>Estimación de Biofloc (6 meses)</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
+          <div><span>Fecha objetivo usada para proyección</span><b>{view.projected.harvest_target_date||'Sin fecha de cosecha'}</b></div>
+          <div><span>Fecha estimada informada por BIOFLOC</span><b>{view.projected.estimated_harvest_date||'Sin estimación'}</b></div>
           <div><span>Fecha de cierre real</span><b>{view.projected.cycle_closing_date||'Pendiente'}</b></div>
           <div><span>Cobertura presupuestal hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
         </div>
