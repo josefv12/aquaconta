@@ -1114,6 +1114,9 @@ def biofloc_cycle_financial(
         FROM financial_budgets b
         JOIN financial_budget_lines l
           ON l.business_id=b.business_id AND l.budget_id=b.id
+        JOIN chart_of_accounts a
+          ON a.business_id=l.business_id AND a.id=l.account_id
+         AND a.account_type IN ('EXPENSE','PRODUCTION_COST','COST_OF_SALES')
         LEFT JOIN LATERAL (
             SELECT SUM(jl.debit-jl.credit) AS amount
             FROM journal_entry_lines jl
