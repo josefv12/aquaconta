@@ -1,7 +1,7 @@
 import json
 import urllib.error
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
@@ -65,6 +65,26 @@ def _as_date(value):
         return date.fromisoformat(str(value)[:10])
     except ValueError:
         return None
+
+
+def has_continuous_budget_coverage(
+    periods: list[tuple[date, date]],
+    coverage_start: date | None,
+    coverage_end: date | None,
+) -> bool:
+    """Return True only when active budget intervals cover every day to harvest."""
+    if coverage_start is None or coverage_end is None or coverage_end < coverage_start:
+        return False
+    cursor = coverage_start
+    for period_start, period_end in sorted(periods):
+        if period_end < cursor:
+            continue
+        if period_start > cursor:
+            return False
+        if period_end >= coverage_end:
+            return True
+        cursor = period_end + timedelta(days=1)
+    return False
 
 
 def _number(value):
@@ -1063,7 +1083,8 @@ def biofloc_cycle_financial(
     db: Session = Depends(get_db),
 ):
     cycle = db.execute(text("""
-        SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date
+        SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date,
+               CURRENT_DATE AS today
         FROM production_cycles_mirror
         WHERE business_id=:business_id AND source_cycle_id=:cycle_id
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
@@ -1169,6 +1190,11 @@ def biofloc_cycle_financial(
     month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
     month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
     has_budget = bool(budget_items)
+    complete_through_harvest = has_continuous_budget_coverage(
+        [(row["period_start"], row["period_end"]) for row in budgets],
+        cycle["today"],
+        cycle["closing_date"],
+    )
     return {
         "cycle": {
             "id": str(cycle["id"]),
@@ -1207,7 +1233,7 @@ def biofloc_cycle_financial(
             "budgets": budget_items,
             "budget_coverage_end": budget_coverage_end.isoformat() if budget_coverage_end else None,
             "cycle_closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
-            "complete_through_harvest": bool(has_budget and cycle["closing_date"] and budget_coverage_end and budget_coverage_end >= cycle["closing_date"]),
+            "complete_through_harvest": bool(has_budget and complete_through_harvest),
             "note": "La proyección usa únicamente presupuestos ACTIVOS asociados a este ciclo y descuenta su ejecución contable contabilizada. El costo operativo espejo de Biofloc se presenta por separado: no se suma automáticamente al gasto contable para evitar doble contabilización.",
         },
     }
