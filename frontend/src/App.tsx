@@ -68,55 +68,118 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
 
 
 
+type BioflocExpenseAllocation = {id:string;target_cycle_id:string;source_cycle_id:string;cycle_code:string;amount:string;notes:string|null}
 type BioflocExpense = {
-  source_id: string
-  date: string | null
-  category_name: string | null
-  description: string | null
-  amount: string
-  provider: string | null
-  source_cycle_id: string | null
-  source_tank_id: string | null
-  destination: "CYCLE" | "TANK_PENDING" | "GENERAL"
+  record_id:string;source_id:string;date:string|null;category_name:string|null;description:string|null;
+  amount:string;provider:string|null;source_cycle_id:string|null;source_tank_id:string|null;
+  destination:"CYCLE"|"TANK_PENDING"|"GENERAL";allocations:BioflocExpenseAllocation[];
+  allocated_amount:string;remaining_to_allocate:string
 }
 type BioflocExpenseResponse = {
-  items: BioflocExpense[]
-  totals: { direct_cycle: string; tank_pending: string; general: string; total: string; count: number }
-  allocation_note: string
+  items:BioflocExpense[]
+  totals:{direct_cycle:string;tank_pending:string;general:string;allocated:string;unallocated:string;total:string;count:number}
+  allocation_note:string
 }
+type AllocationCycle = {id:string;source_cycle_id:string;cycle_code:string;status:string}
 function BioflocExpensesPage({token}:{token:string}) {
-  const [data,setData] = useState<BioflocExpenseResponse|null>(null)
-  const [loading,setLoading] = useState(true)
-  const [error,setError] = useState("")
-  useEffect(()=>{
-    let active=true
-    setLoading(true); setError("")
-    fetch(`${API_URL}/integrations/biofloc/expenses`,{headers:{Authorization:`Bearer ${token}`}})
-      .then(async response=>{const body=await response.json(); if(!response.ok) throw new Error(body.detail||"No fue posible consultar los gastos."); return body as BioflocExpenseResponse})
-      .then(body=>{if(active)setData(body)})
-      .catch(err=>{if(active)setError(err instanceof Error?err.message:"Error de conexión.")})
-      .finally(()=>{if(active)setLoading(false)})
-    return ()=>{active=false}
-  },[token])
+  const [data,setData]=useState<BioflocExpenseResponse|null>(null)
+  const [cycles,setCycles]=useState<AllocationCycle[]>([])
+  const [loading,setLoading]=useState(true)
+  const [saving,setSaving]=useState(false)
+  const [error,setError]=useState("")
+  const [notice,setNotice]=useState("")
+  const [selectedRecord,setSelectedRecord]=useState("")
+  const [targetCycle,setTargetCycle]=useState("")
+  const [amount,setAmount]=useState("")
+  const [notes,setNotes]=useState("")
+  const [editing,setEditing]=useState<string|null>(null)
+  const [editAmount,setEditAmount]=useState("")
+  const [editNotes,setEditNotes]=useState("")
+  async function load(){
+    setLoading(true);setError("")
+    try{
+      const [expenseResponse,cycleResponse]=await Promise.all([
+        fetch(`${API_URL}/integrations/biofloc/expenses`,{headers:{Authorization:`Bearer ${token}`}}),
+        fetch(`${API_URL}/integrations/biofloc/status`,{headers:{Authorization:`Bearer ${token}`}})
+      ])
+      const expenseBody=await expenseResponse.json(),cycleBody=await cycleResponse.json()
+      if(!expenseResponse.ok)throw new Error(expenseBody.detail||"No fue posible consultar los gastos.")
+      if(!cycleResponse.ok)throw new Error(cycleBody.detail||"No fue posible consultar los ciclos.")
+      setData(expenseBody as BioflocExpenseResponse)
+      setCycles((cycleBody.cycles||[]).map((x:BioflocCycle&{id?:string})=>({id:x.id||"",source_cycle_id:x.source_cycle_id,cycle_code:x.cycle_code,status:x.status})).filter((x:AllocationCycle)=>x.id))
+    }catch(err){setError(err instanceof Error?err.message:"Error de conexión.")}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{void load()},[token])
+  async function createAllocation(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();if(!selectedRecord)return
+    setSaving(true);setError("");setNotice("")
+    try{
+      const response=await fetch(`${API_URL}/integrations/biofloc/expenses/${selectedRecord}/allocations`,{
+        method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({target_cycle_id:targetCycle,amount,notes:notes||null})
+      })
+      const body=await response.json();if(!response.ok)throw new Error(body.detail||"No se pudo asignar el gasto.")
+      setNotice("Asignación guardada.");setSelectedRecord("");setAmount("");setNotes("");await load()
+    }catch(err){setError(err instanceof Error?err.message:"Error al guardar la asignación.")}
+    finally{setSaving(false)}
+  }
+  async function updateAllocation(recordId:string,allocationId:string){
+    setSaving(true);setError("");setNotice("")
+    try{
+      const response=await fetch(`${API_URL}/integrations/biofloc/expenses/${recordId}/allocations/${allocationId}`,{
+        method:"PUT",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({amount:editAmount,notes:editNotes||null})
+      })
+      const body=await response.json();if(!response.ok)throw new Error(body.detail||"No se pudo actualizar la asignación.")
+      setEditing(null);setNotice("Asignación actualizada.");await load()
+    }catch(err){setError(err instanceof Error?err.message:"Error al actualizar.")}
+    finally{setSaving(false)}
+  }
+  async function deleteAllocation(recordId:string,allocationId:string){
+    if(!window.confirm("¿Eliminar esta distribución manual?"))return
+    setSaving(true);setError("");setNotice("")
+    try{
+      const response=await fetch(`${API_URL}/integrations/biofloc/expenses/${recordId}/allocations/${allocationId}`,{method:"DELETE",headers:{Authorization:`Bearer ${token}`}})
+      const body=await response.json();if(!response.ok)throw new Error(body.detail||"No se pudo eliminar la asignación.")
+      setNotice("Asignación eliminada.");await load()
+    }catch(err){setError(err instanceof Error?err.message:"Error al eliminar.")}
+    finally{setSaving(false)}
+  }
   const destinationLabel=(value:BioflocExpense["destination"])=>value==="CYCLE"?"Costo directo de ciclo":value==="TANK_PENDING"?"Estanque · pendiente":"Gasto general"
+  const allocatable=(item:BioflocExpense)=>item.destination!=="CYCLE"&&Number(item.remaining_to_allocate)>0
   return <div>
-    <div className="page-heading"><div><div className="eyebrow">FINANZAS · INTEGRACIÓN BIOFLOC</div><h1>Gastos</h1><p>Consulta los gastos originales sincronizados desde Biofloc, sin duplicar registros.</p></div></div>
-    {loading?<section className="panel"><p>Consultando gastos sincronizados…</p></section>:error?<section className="panel"><div className="login-error">{error}</div></section>:data?<>
+    <div className="page-heading"><div><div className="eyebrow">FINANZAS · INTEGRACIÓN BIOFLOC</div><h1>Gastos</h1><p>Gastos originales y distribución manual entre ciclos productivos.</p></div><button className="text-button" onClick={()=>void load()} disabled={loading||saving}>Actualizar ↻</button></div>
+    {error&&<div className="login-error account-alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
+    {loading?<section className="panel"><p>Consultando gastos sincronizados…</p></section>:data?<>
       <div className="notice"><Activity size={17}/><span>{data.allocation_note}</span></div>
       <section className="metric-grid">
         <Metric title="Total de gastos" value={money.format(Number(data.totals.total))} icon={<Banknote/>} note={`${data.totals.count} registros de Biofloc`} tone="blue"/>
-        <Metric title="Costos directos de ciclos" value={money.format(Number(data.totals.direct_cycle))} icon={<Fish/>} note="Ya incluidos en costo del lote" tone="green"/>
-        <Metric title="Pendiente por estanque" value={money.format(Number(data.totals.tank_pending))} icon={<Package/>} note="No distribuido entre ciclos" tone="orange"/>
+        <Metric title="Costos directos" value={money.format(Number(data.totals.direct_cycle))} icon={<Fish/>} note="Ya incluidos en el costo del lote" tone="green"/>
+        <Metric title="Pendiente por estanque" value={money.format(Number(data.totals.tank_pending))} icon={<Package/>} note="Sin distribuir" tone="orange"/>
         <Metric title="Gastos generales" value={money.format(Number(data.totals.general))} icon={<Wallet/>} note="Sin lote ni estanque" tone="purple"/>
       </section>
-      <section className="panel activity-panel"><div className="panel-heading"><div><h2>Registro de gastos</h2><p>Datos de origen; solo lectura.</p></div></div>
+      <section className="panel"><div className="panel-heading"><div><h2>Distribución registrada</h2><p>Asignaciones manuales que no superan el valor de cada gasto.</p></div></div>
+        <div className="metric-grid"><Metric title="Total asignado" value={money.format(Number(data.totals.allocated))} icon={<Activity/>} note="Distribuido a ciclos" tone="green"/><Metric title="Saldo por asignar" value={money.format(Number(data.totals.unallocated))} icon={<Wallet/>} note="Gastos generales y de estanque" tone="orange"/></div>
+        <form className="account-form" onSubmit={createAllocation}>
+          <label>Gasto origen<select required value={selectedRecord} onChange={e=>setSelectedRecord(e.target.value)}><option value="">Selecciona un gasto pendiente</option>{data.items.filter(allocatable).map(item=><option key={item.record_id} value={item.record_id}>{item.date||"Sin fecha"} · {item.description||"Gasto"} · Saldo {money.format(Number(item.remaining_to_allocate))}</option>)}</select></label>
+          <label>Ciclo destino<select required value={targetCycle} onChange={e=>setTargetCycle(e.target.value)}><option value="">Selecciona ciclo</option>{cycles.map(cycle=><option key={cycle.id} value={cycle.id}>{cycle.cycle_code} · {cycle.status}</option>)}</select></label>
+          <label>Valor a asignar<input type="number" min="0.01" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"/></label>
+          <label>Nota (opcional)<input value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Criterio de distribución"/></label>
+          <button className="login-submit" disabled={saving||!selectedRecord||!targetCycle}>{saving?"Guardando…":"Asignar al ciclo"}</button>
+        </form>
+      </section>
+      <section className="panel activity-panel"><div className="panel-heading"><div><h2>Registro de gastos</h2><p>Origen Biofloc y saldo de distribución.</p></div></div>
         {data.items.length===0?<div className="empty-state"><div className="empty-icon"><Banknote size={24}/></div><b>No hay gastos sincronizados</b><span>Ejecuta una sincronización desde Ciclos productivos. Si Biofloc no tiene gastos, esta tabla permanecerá vacía.</span></div>:
-        <div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Categoría</th><th>Proveedor</th><th>Destino</th><th style={{textAlign:"right"}}>Valor</th></tr></thead><tbody>{data.items.map(item=><tr key={item.source_id}><td>{item.date||"—"}</td><td>{item.description||"—"}</td><td>{item.category_name||"Sin categoría"}</td><td>{item.provider||"—"}</td><td>{destinationLabel(item.destination)}</td><td style={{textAlign:"right"}}>{money.format(Number(item.amount))}</td></tr>)}</tbody></table></div>}
+        <div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Concepto</th><th>Categoría</th><th>Destino</th><th>Valor</th><th>Asignado</th><th>Pendiente</th></tr></thead><tbody>{data.items.map(item=><tr key={item.record_id}><td>{item.date||"—"}</td><td>{item.description||"—"}<small>{item.provider||""}</small></td><td>{item.category_name||"Sin categoría"}</td><td>{destinationLabel(item.destination)}</td><td>{money.format(Number(item.amount))}</td><td>{money.format(Number(item.allocated_amount))}</td><td>{money.format(Number(item.remaining_to_allocate))}</td></tr>)}</tbody></table></div>}
+      </section>
+      <section className="panel"><div className="panel-heading"><div><h2>Detalle de asignaciones</h2><p>Se pueden editar o retirar mientras el gasto original siga disponible.</p></div></div>
+        {data.items.flatMap(item=>item.allocations.map(allocation=><div className="account-inline-editor" key={allocation.id}><b>{item.description||"Gasto"} · {allocation.cycle_code}</b>{editing===allocation.id?<><label>Valor<input type="number" min="0.01" step="0.01" value={editAmount} onChange={e=>setEditAmount(e.target.value)}/></label><label>Nota<input value={editNotes} onChange={e=>setEditNotes(e.target.value)}/></label><button type="button" className="login-submit" disabled={saving} onClick={()=>void updateAllocation(item.record_id,allocation.id)}>Guardar</button><button type="button" className="text-button" onClick={()=>setEditing(null)}>Cancelar</button></>:<><span>{money.format(Number(allocation.amount))} · {allocation.notes||"Sin nota"}</span><button type="button" className="text-button" onClick={()=>{setEditing(allocation.id);setEditAmount(allocation.amount);setEditNotes(allocation.notes||"")}}>Editar</button><button type="button" className="text-button" disabled={saving} onClick={()=>void deleteAllocation(item.record_id,allocation.id)}>Eliminar</button></>}</div>))}
+        {!data.items.some(item=>item.allocations.length>0)&&<p className="muted-tag">Todavía no hay asignaciones manuales.</p>}
       </section>
     </>:null}
   </div>
 }
-
 
 
 type BioflocCycle = { source_cycle_id: string; source_tank_id: string | null; cycle_code: string; status: string; stocking_date: string | null; closing_date: string | null; direct_cost: string | null; harvested_kg: string | null; sold_kg: string | null; cost_per_kg: string | null }
