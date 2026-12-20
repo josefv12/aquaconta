@@ -130,6 +130,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         }, headers=headers)
         assert document.status_code == 201, document.text
         document_id = document.json()["id"]
+        linked_invoice_reversal = client.post(
+            f"/api/v1/vouchers/{invoice}/reverse",
+            json={"entry_date": today.isoformat(), "reason": "No revertir factura vinculada"},
+            headers=headers,
+        )
+        assert linked_invoice_reversal.status_code == 409
         receipt = _posted_voucher(
             client, headers, period_id, today, accounts,
             [("1101", "500.00", "0", "Recaudo"), ("1201", "0", "500.00", "Abono cartera")],
@@ -141,6 +147,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             headers=headers,
         )
         assert application.status_code == 201, application.text
+        linked_receipt_reversal = client.post(
+            f"/api/v1/vouchers/{receipt}/reverse",
+            json={"entry_date": today.isoformat(), "reason": "No revertir recaudo aplicado"},
+            headers=headers,
+        )
+        assert linked_receipt_reversal.status_code == 409
         documents = client.get("/api/v1/financial-documents?kind=RECEIVABLE", headers=headers)
         assert documents.status_code == 200
         assert documents.json()["items"][0]["outstanding_amount"] == "0.00"
