@@ -363,6 +363,37 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert completed.status_code == 200, completed.text
         assert completed.json()["status"] == "RECONCILED"
 
+        income_statement = client.get(
+            f"/api/v1/reports/income-statement?start_date={today.isoformat()}&end_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert income_statement.status_code == 200, income_statement.text
+        assert income_statement.json()["revenue"] == "500.00"
+        assert income_statement.json()["net_result"] is not None
+
+        balance_sheet = client.get(
+            f"/api/v1/reports/balance-sheet?as_of_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert balance_sheet.status_code == 200, balance_sheet.text
+        assert balance_sheet.json()["is_balanced"] is True
+        assert balance_sheet.json()["accounting_equation_difference"] == "0.00"
+
+        general_ledger = client.get(
+            f"/api/v1/reports/general-ledger?account_code=1101&start_date={today.isoformat()}&end_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert general_ledger.status_code == 200, general_ledger.text
+        assert general_ledger.json()["movements"]
+
+        indicators = client.get(
+            f"/api/v1/reports/financial-indicators?as_of_date={today.isoformat()}&start_date={today.isoformat()}&end_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert indicators.status_code == 200, indicators.text
+        assert indicators.json()["liquidity"]["working_capital"] is not None
+        assert indicators.json()["profitability"]["net_result"] == income_statement.json()["net_result"]
+
         cash_flow = client.get(
             f"/api/v1/reports/cash-flow?start_date={today.isoformat()}&end_date={today.isoformat()}",
             headers=headers,
