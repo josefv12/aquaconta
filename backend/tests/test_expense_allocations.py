@@ -1,0 +1,34 @@
+from decimal import Decimal
+
+import pytest
+
+from app.api.integrations_biofloc import _expense_destination, _validate_allocation_amount
+
+
+@pytest.mark.parametrize(
+    ("cycle_id", "tank_id", "expected"),
+    [(None, None, "GENERAL"), (None, "7", "TANK_PENDING"), ("2", "7", "CYCLE")],
+)
+def test_expense_destination(cycle_id, tank_id, expected):
+    assert _expense_destination(cycle_id, tank_id) == expected
+
+
+def test_allocation_accepts_amount_within_remaining_balance():
+    assert _validate_allocation_amount(Decimal("35.50"), Decimal("100"), Decimal("40")) == Decimal("35.50")
+
+
+@pytest.mark.parametrize(
+    ("amount", "original", "allocated"),
+    [
+        (Decimal("0"), Decimal("100"), Decimal("0")),
+        (Decimal("-1"), Decimal("100"), Decimal("0")),
+        (Decimal("60"), Decimal("100"), Decimal("50")),
+    ],
+)
+def test_allocation_rejects_invalid_or_excess_amount(amount, original, allocated):
+    with pytest.raises(ValueError):
+        _validate_allocation_amount(amount, original, allocated)
+
+
+def test_allocation_allows_exact_remaining_balance():
+    assert _validate_allocation_amount(Decimal("60"), Decimal("100"), Decimal("40")) == Decimal("60.00")
