@@ -29,6 +29,7 @@ class ThirdPartyOut(BaseModel):
 
 
 class ThirdPartyUpdate(BaseModel):
+    party_type: PartyType | None = None
     display_name: str | None = Field(default=None, min_length=2, max_length=180)
     document_type: str | None = Field(default=None, max_length=20)
     document_number: str | None = Field(default=None, max_length=40)
