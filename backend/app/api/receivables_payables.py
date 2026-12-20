@@ -38,7 +38,7 @@ def third_party_balances(
         .where(
             ThirdParty.business_id == ctx.business_id,
             ChartOfAccount.code == account_code,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
         .group_by(
             ThirdParty.id,
