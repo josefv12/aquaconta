@@ -953,7 +953,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
     # Serialize full snapshots per company. A transaction-scoped advisory lock
     # prevents two syncs from interleaving upserts and publishing partial runs.
     sync_locked = db.execute(
-        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key,0))"),
+        text("SELECT pg_try_advisory_lock(hashtextextended(:lock_key,0))"),
         {"lock_key": f"aquaconta-biofloc-sync:{ctx.business_id}"},
     ).scalar_one()
     if not sync_locked:
@@ -965,6 +965,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         """), {"run_id": str(run_id)})
         db.commit()
         raise HTTPException(status_code=409, detail="Ya existe una sincronización Biofloc en ejecución. Intenta nuevamente cuando termine.")
+    db.commit()
     read_count = 0
     write_count = 0
     try:
@@ -976,31 +977,8 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         cycle_by_id: dict[str, str] = {}
         for lot in lots:
             source_id = str(lot["id"])
-            mirror_id = uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}")
-            cycle_by_id[source_id] = str(mirror_id)
-            status_value = lot.get("estado", {})
-            status_name = status_value.get("nombre", "UNKNOWN") if isinstance(status_value, dict) else str(status_value or "UNKNOWN")
-            cycle = db.scalar(select(ProductionCycleMirror).where(
-                ProductionCycleMirror.business_id == ctx.business_id,
-                ProductionCycleMirror.source_cycle_id == source_id,
-            ))
-            if cycle is None:
-                cycle = ProductionCycleMirror(id=mirror_id, business_id=ctx.business_id, source_cycle_id=source_id,
-                    source_tank_id=str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None,
-                    cycle_code=str(lot.get("codigo") or source_id), status=status_name,
-                    stocking_date=_as_date(lot.get("fecha_siembra")), closing_date=_as_date(lot.get("fecha_cierre")),
-                    estimated_harvest_date=_as_date(lot.get("fecha_estimada_cosecha")))
-                db.add(cycle)
-            else:
-                cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
-                cycle.cycle_code = str(lot.get("codigo") or source_id)
-                cycle.status = status_name
-                cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
-                cycle.closing_date = _as_date(lot.get("fecha_cierre"))
-                cycle.estimated_harvest_date = _as_date(lot.get("fecha_estimada_cosecha"))
-                cycle.synced_at = datetime.now(timezone.utc)
+            cycle_by_id[source_id] = str(uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}"))
             read_count += 1
-        db.flush()
 
         conditioning_rows = []
         for lot in lots:
@@ -1027,6 +1005,37 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             "cosechas": _request_json("/api/v1/cosechas/", token=token),
             "ventas": _request_json("/api/v1/ventas/", token=token),
         }
+        # All remote reads are complete before opening the write transaction.
+        # The session advisory lock remains held across commits, while this keeps
+        # external HTTP latency out of PostgreSQL's transaction lifetime.
+        for lot in lots:
+            source_id = str(lot["id"])
+            mirror_id = uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}")
+            status_value = lot.get("estado", {})
+            status_name = status_value.get("nombre", "UNKNOWN") if isinstance(status_value, dict) else str(status_value or "UNKNOWN")
+            cycle = db.scalar(select(ProductionCycleMirror).where(
+                ProductionCycleMirror.business_id == ctx.business_id,
+                ProductionCycleMirror.source_cycle_id == source_id,
+            ))
+            if cycle is None:
+                db.add(ProductionCycleMirror(
+                    id=mirror_id, business_id=ctx.business_id, source_cycle_id=source_id,
+                    source_tank_id=str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None,
+                    cycle_code=str(lot.get("codigo") or source_id), status=status_name,
+                    stocking_date=_as_date(lot.get("fecha_siembra")),
+                    closing_date=_as_date(lot.get("fecha_cierre")),
+                    estimated_harvest_date=_as_date(lot.get("fecha_estimada_cosecha")),
+                ))
+            else:
+                cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
+                cycle.cycle_code = str(lot.get("codigo") or source_id)
+                cycle.status = status_name
+                cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
+                cycle.closing_date = _as_date(lot.get("fecha_cierre"))
+                cycle.estimated_harvest_date = _as_date(lot.get("fecha_estimada_cosecha"))
+                cycle.synced_at = datetime.now(timezone.utc)
+        db.flush()
+
         reference_cycle_by_key = {}
         for entity_name, ref_type in (("aplicaciones_biofloc", "APLICACION_BIOFLOC"),
                                       ("alimentaciones", "ALIMENTACION"),
@@ -1103,6 +1112,17 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(status_code=502, detail=f"Falló la sincronización Biofloc: {type(exc).__name__}") from exc
+    finally:
+        # Session-level lock survives the commits above and is always released
+        # before the request-scoped SQLAlchemy session returns to the pool.
+        try:
+            db.execute(
+                text("SELECT pg_advisory_unlock(hashtextextended(:lock_key,0))"),
+                {"lock_key": f"aquaconta-biofloc-sync:{ctx.business_id}"},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
 
 
 @router.get("/cycles/{source_cycle_id}/financial", summary="Perspectivas financieras acumulada, mensual y proyectada de un ciclo")
