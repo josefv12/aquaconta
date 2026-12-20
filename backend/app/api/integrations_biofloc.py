@@ -1336,6 +1336,15 @@ def biofloc_cycle_financial(
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id,
            "month_start": month_start, "month_end": month_end}).mappings().one()
 
+    monthly_biofloc_expenses = db.execute(text("""
+        SELECT COALESCE(SUM(amount),0) AS amount, COUNT(*)::int AS movements
+        FROM biofloc_source_records
+        WHERE business_id=:business_id AND source_entity='gastos'
+          AND source_cycle_id=:cycle_id
+          AND event_date>=:month_start AND event_date<:month_end
+    """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id,
+           "month_start": month_start, "month_end": month_end}).mappings().one()
+
     budgets = db.execute(text("""
         SELECT b.id, b.name, b.period_start, b.period_end,
                SUM(l.planned_amount) AS planned_amount,
@@ -1445,6 +1454,8 @@ def biofloc_cycle_financial(
         "monthly": {
             "biofloc_inventory_consumption": month_operational,
             "biofloc_issue_movements": monthly_operational["movements"],
+            "biofloc_source_expenses": Decimal(str(monthly_biofloc_expenses["amount"] or 0)),
+            "biofloc_source_expense_movements": monthly_biofloc_expenses["movements"],
             "accounting_posted_cost": month_accounting_cost,
             "accounting_posted_revenue": month_accounting_revenue,
             "accounting_net_result": month_accounting_net_result,
