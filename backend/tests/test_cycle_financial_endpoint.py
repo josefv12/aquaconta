@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.deps import AuthContext
-from app.api.integrations_biofloc import biofloc_cycle_financial, has_continuous_budget_coverage
+from app.api.integrations_biofloc import (biofloc_cycle_financial, cycle_harvest_target_date, has_continuous_budget_coverage)
 
 
 class FakeMappings:
@@ -115,7 +115,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "status": "ACTIVO",
             "stocking_date": date(2026, 10, 14),
             "closing_date": None,
-            "estimated_harvest_date": date(2027, 2, 1),
+            "estimated_harvest_date": date(2027, 4, 14),
             "today": date(2026, 12, 20),
         },
         None,
@@ -130,7 +130,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "id": uuid4(),
             "name": "Alimentación ciclo",
             "period_start": date(2026, 12, 1),
-            "period_end": date(2027, 2, 1),
+            "period_end": date(2027, 3, 3),
             "planned_amount": Decimal("1000000.00"),
             "actual_amount": Decimal("200000.00"),
         }],
@@ -141,9 +141,9 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
     assert result["projected"]["status"] == "BUDGET_AVAILABLE"
     assert result["projected"]["active_cycle_budget_remaining"] == Decimal("800000.00")
     assert result["projected"]["budgets"][0]["remaining"] == Decimal("800000.00")
-    assert result["cycle"]["estimated_harvest_date"] == "2027-02-01"
+    assert result["cycle"]["estimated_harvest_date"] == "2027-04-14"
     assert result["projected"]["cycle_closing_date"] is None
-    assert result["projected"]["harvest_target_date"] == "2027-02-01"
+    assert result["projected"]["harvest_target_date"] == "2027-03-03"
     assert result["projected"]["complete_through_harvest"] is True
 
 
@@ -179,3 +179,16 @@ def test_budget_coverage_requires_a_known_harvest_date():
     assert not has_continuous_budget_coverage(
         periods, date(2026, 12, 20), None
     )
+
+
+
+def test_aquaconta_harvest_target_uses_twenty_weeks_not_biofloc_six_month_estimate():
+    assert cycle_harvest_target_date(
+        date(2026, 10, 14), None
+    ) == date(2027, 3, 3)
+
+
+def test_actual_cycle_closing_date_overrides_estimated_target():
+    assert cycle_harvest_target_date(
+        date(2026, 10, 14), date(2027, 1, 31)
+    ) == date(2027, 1, 31)
