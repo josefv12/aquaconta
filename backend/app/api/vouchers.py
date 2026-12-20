@@ -30,7 +30,8 @@ def list_vouchers(ctx: AuthContext = Depends(get_auth_context), db: Session = De
 def create_voucher(payload: VoucherCreate, ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)) -> dict:
     if ctx.role not in WRITE_ROLES:
         raise HTTPException(status_code=403, detail="No tienes permisos para crear comprobantes.")
-    period = db.scalar(select(AccountingPeriod).where(AccountingPeriod.id == payload.accounting_period_id, AccountingPeriod.business_id == ctx.business_id))
+    # Serialize voucher creation against period close and annual close.
+    period = db.scalar(select(AccountingPeriod).where(AccountingPeriod.id == payload.accounting_period_id, AccountingPeriod.business_id == ctx.business_id).with_for_update())
     if period is None:
         raise HTTPException(status_code=404, detail="El periodo contable no existe.")
     if period.status not in {"OPEN", "REOPENED"}:
