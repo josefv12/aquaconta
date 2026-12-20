@@ -112,7 +112,7 @@ def get_reconciliation(reconciliation_id:UUID,ctx:AuthContext=Depends(get_auth_c
  FROM journal_entry_lines l JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
  JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
  WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date BETWEEN :start AND :end
- AND v.status='POSTED' ORDER BY e.entry_date,v.voucher_number,l.line_number"""),
+ AND v.status IN ('POSTED','REVERSED') ORDER BY e.entry_date,v.voucher_number,l.line_number"""),
  {"business_id":str(ctx.business_id),"account_id":str(rec["account_id"]),"start":rec["period_start"],"end":rec["period_end"]}).mappings().all()
  statement_sum=sum((Decimal(x["amount"]) for x in statement),Decimal("0.00"))
  unmatched_statement=sum(1 for x in statement if x["matched_journal_line_id"] is None)
@@ -120,12 +120,12 @@ def get_reconciliation(reconciliation_id:UUID,ctx:AuthContext=Depends(get_auth_c
  book_opening_balance=db.execute(text("""SELECT COALESCE(SUM(l.debit-l.credit),0) FROM journal_entry_lines l
  JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
  JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
- WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date<:start AND v.status='POSTED'"""),
+ WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date<:start AND v.status IN ('POSTED','REVERSED')"""),
  {"business_id":str(ctx.business_id),"account_id":str(rec["account_id"]),"start":rec["period_start"]}).scalar_one()
  book_balance=db.execute(text("""SELECT COALESCE(SUM(l.debit-l.credit),0) FROM journal_entry_lines l
  JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
  JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
- WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date<=:end AND v.status='POSTED'"""),
+ WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date<=:end AND v.status IN ('POSTED','REVERSED')"""),
  {"business_id":str(ctx.business_id),"account_id":str(rec["account_id"]),"end":rec["period_end"]}).scalar_one()
  statement_calculated=Decimal(rec["opening_balance"])+statement_sum
  return {"reconciliation":{"id":str(rec["id"]),"account_id":str(rec["account_id"]),"account_code":rec["account_code"],
@@ -171,7 +171,7 @@ def match_statement_line(reconciliation_id:UUID,statement_line_id:UUID,payload:M
  JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
  JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
  WHERE l.id=:line AND l.business_id=:business_id AND l.account_id=:account_id
- AND e.entry_date=:date AND v.status='POSTED' FOR UPDATE OF l"""),
+ AND e.entry_date=:date AND v.status IN ('POSTED','REVERSED') FOR UPDATE OF l"""),
  {"line":str(payload.journal_entry_line_id),"business_id":str(ctx.business_id),"account_id":str(rec["account_id"]),"date":statement["transaction_date"]}).mappings().first()
  if not book: raise HTTPException(status_code=422,detail="El movimiento contable no corresponde a esa cuenta, fecha o comprobante contabilizado.")
  if signed_amount(book["debit"],book["credit"])!=Decimal(statement["amount"]): raise HTTPException(status_code=422,detail="El importe del movimiento contable no coincide con el extracto.")
