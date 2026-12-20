@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.integrations_biofloc import _record_values, _validate_source_rows
+from app.api.integrations_biofloc import _count_source_records, _record_values, _validate_source_rows
 
 
 def test_validate_source_rows_accepts_empty_complete_snapshot():
@@ -42,3 +42,13 @@ def test_expense_keeps_direct_lot_reference_when_lot_is_missing_from_latest_snap
     )
     assert values[1] == "999"
     assert values[2] == "12"
+
+
+def test_sync_read_count_counts_each_source_entity_row_once():
+    entities = {
+        "lotes": [{"id": 2}],
+        "productos": [{"producto_id": 1}, {"producto_id": 2}],
+        "gastos": [],
+        "ventas": [{"id": 9}],
+    }
+    assert _count_source_records(entities) == 4
