@@ -425,6 +425,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert financial_data["monthly"]["biofloc_issue_movements"] == 1
         assert Decimal(str(financial_data["projected"]["active_cycle_budget_remaining"])) == Decimal("1000.00")
         assert financial_data["projected"]["complete_through_harvest"] is True
+        assert Decimal(str(financial_data["projected"]["projected_total_cost_at_harvest"])) == Decimal("1000.00")
+        assert Decimal(str(financial_data["accumulated"]["accounting_net_result"])) == Decimal("0.00")
+        cycle_comparison = client.get("/api/v1/integrations/biofloc/cycles/comparison", headers=headers)
+        assert cycle_comparison.status_code == 200, cycle_comparison.text
+        assert len(cycle_comparison.json()["cycles"]) == 1
+        assert cycle_comparison.json()["cycles"][0]["cycle_code"] == "LT-E2E-501"
 
 
         # Reappearance clears the tombstone and does not duplicate the source row.
