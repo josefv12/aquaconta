@@ -135,10 +135,10 @@ def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], referenc
 @router.get("/status", summary="Estado de la integración Biofloc")
 def integration_status(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
     cycles = db.scalar(select(text("count(*)")).select_from(ProductionCycleMirror).where(ProductionCycleMirror.business_id == ctx.business_id)) or 0
-    records = db.execute(text("SELECT source_entity, count(*)::int AS total FROM biofloc_source_records WHERE business_id=:business_id GROUP BY source_entity ORDER BY source_entity"), {"business_id": str(ctx.business_id)}).mappings().all()
+    records = db.execute(text("SELECT source_entity, count(*)::int AS total, COUNT(*) FILTER (WHERE source_missing_since IS NOT NULL)::int AS missing_at_source FROM biofloc_source_records WHERE business_id=:business_id GROUP BY source_entity ORDER BY source_entity"), {"business_id": str(ctx.business_id)}).mappings().all()
     latest = db.execute(text("SELECT status, started_at, finished_at, records_read, records_written, error_summary FROM integration_sync_runs WHERE business_id=:business_id AND source_system='BIOFLOC' ORDER BY started_at DESC LIMIT 1"), {"business_id": str(ctx.business_id)}).mappings().first()
     cycle_rows = db.execute(text("""
-        SELECT c.id, c.source_cycle_id, c.source_tank_id, c.cycle_code, c.status, c.stocking_date, c.closing_date,
+        SELECT c.id, c.source_cycle_id, c.source_tank_id, c.cycle_code, c.status, c.stocking_date, c.closing_date, c.source_missing_since,
                s.direct_cost, s.harvested_kg, s.sold_kg, s.cost_per_kg, s.synced_at AS cost_synced_at
         FROM production_cycles_mirror c
         LEFT JOIN biofloc_cycle_cost_snapshots s
@@ -1040,6 +1040,11 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 cycle.closing_date = _as_date(lot.get("fecha_cierre"))
                 cycle.synced_at = datetime.now(timezone.utc)
         db.flush()
+        if lots:
+            db.execute(text("""
+                UPDATE production_cycles_mirror SET source_missing_since=NULL
+                WHERE business_id=:business_id AND source_cycle_id = ANY(:source_cycle_ids)
+            """), {"business_id":str(ctx.business_id),"source_cycle_ids":[str(lot["id"]) for lot in lots]})
         if has_estimated_harvest_column:
             for lot in lots:
                 db.execute(text("""
@@ -1071,17 +1076,38 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 source_id, source_cycle_id, tank_id, event_date, quantity, unit, amount = vals
                 db.execute(text("""
                     INSERT INTO biofloc_source_records
-                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,unit,amount,payload,synced_at)
-                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:unit,:amount,CAST(:payload AS jsonb),now())
+                    (business_id,source_entity,source_id,source_cycle_id,source_tank_id,event_date,quantity,unit,amount,payload,synced_at,last_seen_sync_run_id,source_missing_since)
+                    VALUES (:business_id,:entity,:source_id,:cycle_id,:tank_id,:event_date,:quantity,:unit,:amount,CAST(:payload AS jsonb),now(),:run_id,NULL)
                     ON CONFLICT (business_id,source_entity,source_id) DO UPDATE SET
                       source_cycle_id=EXCLUDED.source_cycle_id, source_tank_id=EXCLUDED.source_tank_id,
                       event_date=EXCLUDED.event_date, quantity=EXCLUDED.quantity, unit=EXCLUDED.unit, amount=EXCLUDED.amount,
-                      payload=EXCLUDED.payload, synced_at=now()
-                """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,
+                      payload=EXCLUDED.payload, synced_at=now(),
+                      last_seen_sync_run_id=EXCLUDED.last_seen_sync_run_id, source_missing_since=NULL
+                """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,"run_id":str(run_id),
                     "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
                     "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
                 read_count += 1
                 write_count += 1
+
+        # Complete source lists allow safe tombstoning; never delete history or allocations.
+        for entity in entities:
+            db.execute(text("""
+                UPDATE biofloc_source_records
+                SET source_missing_since=COALESCE(source_missing_since,now())
+                WHERE business_id=:business_id AND source_entity=:entity
+                  AND last_seen_sync_run_id IS DISTINCT FROM :run_id
+            """), {"business_id":str(ctx.business_id),"entity":entity,"run_id":str(run_id)})
+        db.execute(text("""
+            UPDATE production_cycles_mirror c
+            SET source_missing_since=COALESCE(c.source_missing_since,now())
+            WHERE c.business_id=:business_id
+              AND NOT EXISTS (
+                SELECT 1 FROM biofloc_source_records r
+                WHERE r.business_id=c.business_id AND r.source_entity='lotes'
+                  AND r.source_cycle_id=c.source_cycle_id
+                  AND r.last_seen_sync_run_id=:run_id
+              )
+        """), {"business_id":str(ctx.business_id),"run_id":str(run_id)})
 
         for lot in lots:
             source_id = str(lot["id"])
