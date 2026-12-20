@@ -1,52 +1,73 @@
 # AquaConta
 
-Sistema web financiero y contable interno para una operación piscícola. AquaConta mantiene su propia base de datos y se integra de forma unidireccional con Biofloc ERP.
+AquaConta es una aplicación web financiera y contable para una operación piscícola, enfocada en tilapia roja. Tiene frontend, API y base de datos propios; Biofloc ERP es una fuente operativa externa consultada en modo de solo lectura.
 
-## Stack
-- Frontend: React + TypeScript + Vite
-- Backend: FastAPI + SQLAlchemy 2
-- Base de datos: PostgreSQL (Neon compatible)
-- Moneda: COP | Zona horaria: America/Bogota
+## Arquitectura desplegada
+- Web: React + TypeScript + Vite, publicada en Render.
+- API: FastAPI + SQLAlchemy 2, publicada en Render.
+- Base de datos: PostgreSQL en Neon.
+- Moneda: COP.
+- Zona horaria: America/Bogota.
+- Integración Biofloc: sincronización unidireccional de datos operativos; AquaConta no modifica la fuente ni genera asientos automáticamente desde los datos espejados.
 
-## Estado del proyecto
-**Fundación v0.2.0 (en desarrollo).** Incluye panel inicial, autenticación de primer propietario, catálogo base de cuentas, API de comprobantes en borrador y contabilización con validación de partida doble, y migraciones de integridad. Aún falta conectar una base Neon exclusiva de AquaConta, ejecutar migraciones en desarrollo y completar los módulos financieros e integración Biofloc.
+## Módulos implementados
+- Autenticación JWT y aislamiento de datos por empresa.
+- Plan de cuentas piscícola y periodos contables.
+- Comprobantes en borrador y contabilización con partida doble.
+- Libro mayor, balance de prueba, estado de resultados, balance general y flujo de efectivo.
+- Indicadores de liquidez, endeudamiento y rentabilidad, con advertencias cuando faltan datos.
+- Caja y bancos, terceros, adjuntos de comprobantes y movimientos.
+- Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
+- Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos.
+- Obligaciones financieras, tabla de amortización mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados.
+- Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
+- Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
+- Distribución manual de gastos generales entre ciclos activos, sin duplicar registros fuente ni generar asientos automáticos.
 
-## Inicio local
+## Integridad contable y financiera
+- Los importes se almacenan en NUMERIC con dos decimales.
+- Los comprobantes contabilizados son inmutables; los ajustes deben conservar trazabilidad.
+- Los documentos de cartera deben corresponder a comprobantes contabilizados y terceros coincidentes.
+- Los abonos no pueden exceder el saldo del documento ni el valor disponible del comprobante.
+- Las conciliaciones y aplicaciones de préstamos se vinculan a movimientos contabilizados.
+- Las relaciones críticas están aisladas por empresa mediante claves foráneas compuestas.
+- Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
-### Backend
-```bash
-cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# Linux/macOS: source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
+## Migraciones Neon
+Migraciones 001–014:
+1. Núcleo contable.
+2. Integridad contable.
+3. Autenticación.
+4. Inmutabilidad de asientos contabilizados.
+5. Registro de migraciones.
+6. Espejos de integración Biofloc.
+7. Clasificación de liquidez.
+8. Distribución manual de gastos.
+9. Idempotencia de eventos por empresa.
+10. Documentos de cartera y aplicaciones de pagos.
+11. Conciliación bancaria.
+12. Integridad por empresa de coincidencias bancarias.
+13. Presupuestos financieros.
+14. Obligaciones financieras, amortización y aplicaciones de pagos.
 
-### Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-- Frontend: http://localhost:5173
-- API docs: http://localhost:8000/docs
-- API health: http://localhost:8000/api/v1/health
-
-Copia `.env.example` a `.env` y configura `DATABASE_URL`. Nunca subas credenciales reales.
-
-## Principios
-- AquaConta es independiente de Biofloc: su propia API, autenticación y PostgreSQL.
-- Biofloc es fuente operativa; AquaConta consume datos y eventos, no duplica la operación.
-- COP, importes NUMERIC y zona horaria America/Bogota.
-- La partida doble debe quedar balanceada antes de contabilizar.
-- Los asientos contabilizados se corrigen con reversos o ajustes.
-- Idempotencia: un evento de origen no puede contabilizarse dos veces.
-- Los ciclos se reflejan localmente para conservar trazabilidad histórica.
-
-## Módulos objetivo
-Dashboard, ciclos productivos, caja y bancos, movimientos, cuentas por cobrar y pagar, clientes y proveedores, contabilidad, costos por ciclo, activos, préstamos, presupuestos, proyecciones, indicadores, conciliación, cierres e integración Biofloc.
+Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
 ## Calidad
-Las migraciones SQL deben revisarse y probarse en una base de desarrollo antes de aplicarse a producción. Las funciones contables requieren pruebas unitarias y de integración.
+- GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
+- Última verificación registrada en este estado: 67 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
+- No se deben crear datos de prueba en la base productiva.
+- Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
+
+## Pendientes de validación y entrega
+- Confirmar que Render publique los commits más recientes del branch de trabajo.
+- Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
+- Verificar los informes contra extractos y soportes externos reales.
+- Completar validación de reversos contables y su efecto sobre auxiliares de cartera y deuda.
+- Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
+
+## Principios
+- AquaConta conserva su propia contabilidad y base de datos.
+- Biofloc ERP permanece como fuente operativa; su espejo no sustituye la contabilidad.
+- No se inventan costos, ingresos, ventas, pagos ni movimientos.
+- La partida doble debe estar balanceada antes de contabilizar.
+- Los reportes se calculan a partir de comprobantes contabilizados.
