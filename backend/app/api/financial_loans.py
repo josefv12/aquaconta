@@ -124,7 +124,10 @@ def create_loan(payload:LoanCreate,ctx:AuthContext=Depends(get_auth_context),db:
   for row in schedule:
    db.execute(text("""INSERT INTO financial_loan_installments(business_id,loan_id,installment_number,due_date,opening_balance,principal_due,interest_due,total_due)
    VALUES(:business_id,:loan,:number,:due,:opening,:principal,:interest,:total)"""),
-   {"business_id":str(ctx.business_id),"loan":str(loan_id),**row})
+   {"business_id":str(ctx.business_id),"loan":str(loan_id),
+    "number":row["installment_number"],"due":row["due_date"],
+    "opening":row["opening_balance"],"principal":row["principal_due"],
+    "interest":row["interest_due"],"total":row["total_due"]})
   db.commit()
  except Exception as exc:
   logger.exception("No fue posible registrar la obligación financiera", extra={"business_id":str(ctx.business_id)})
