@@ -3,7 +3,7 @@ import logging
 from datetime import date
 from decimal import Decimal,ROUND_HALF_UP
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from fastapi import APIRouter,Depends,HTTPException,status
 from pydantic import BaseModel,Field,model_validator
 from sqlalchemy import text
@@ -151,7 +151,33 @@ def current_principal_portion(installments:list[dict],as_of_date:date)->Decimal:
    total+=pending
  return total.quantize(CENT,rounding=ROUND_HALF_UP)
 
-@router.get("/current-portion",summary="Calcular porción corriente de obligaciones financieras")
+def _current_portion_total(db:Session,business_id:UUID,as_of_date:date)->Decimal:
+ cutoff=_year_later(as_of_date)
+ rows=db.execute(text("""
+ SELECT i.principal_due,COALESCE(SUM(a.principal_amount),0) AS principal_paid
+ FROM financial_loans l
+ JOIN financial_loan_installments i ON i.business_id=l.business_id AND i.loan_id=l.id
+ LEFT JOIN loan_payment_applications a ON a.business_id=i.business_id AND a.installment_id=i.id
+ WHERE l.business_id=:business_id AND l.status='ACTIVE' AND i.due_date<=:cutoff
+ GROUP BY i.id,i.principal_due
+ """),{"business_id":str(business_id),"cutoff":cutoff}).mappings().all()
+ return sum((max(Decimal("0.00"),Decimal(row["principal_due"])-Decimal(row["principal_paid"])) for row in rows),Decimal("0.00")).quantize(CENT,rounding=ROUND_HALF_UP)
+
+
+def _ledger_account_balance(db:Session,business_id:UUID,code:str,as_of_date:date)->Decimal:
+ value=db.execute(text("""
+ SELECT COALESCE(SUM(l.credit-l.debit),0)
+ FROM journal_entry_lines l
+ JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
+ JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
+ JOIN chart_of_accounts a ON a.business_id=l.business_id AND a.id=l.account_id
+ WHERE l.business_id=:business_id AND a.code=:code
+   AND e.entry_date<=:as_of_date AND v.status IN ('POSTED','REVERSED')
+ """),{"business_id":str(business_id),"code":code,"as_of_date":as_of_date}).scalar_one()
+ return Decimal(value or 0).quantize(CENT,rounding=ROUND_HALF_UP)
+
+
+@router.get("/current-portion",summary="Calcular y conciliar porción corriente de obligaciones financieras")
 def current_portion(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
  cutoff=_year_later(as_of_date)
  rows=db.execute(text("""
@@ -175,7 +201,77 @@ def current_portion(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db
   item["current_principal"]+=pending
   item["installments"].append({"installment_number":row["installment_number"],"due_date":row["due_date"].isoformat(),"principal_due":str(row["principal_due"]),"principal_paid":str(row["principal_paid"]),"principal_pending":str(pending)})
   total+=pending
- return {"as_of_date":as_of_date.isoformat(),"window_end":cutoff.isoformat(),"currency":"COP","method":"UNPAID_PRINCIPAL_DUE_ON_OR_BEFORE_NEXT_12_MONTHS","current_principal_total":str(total.quantize(CENT)),"loans":[{**item,"current_principal":str(item["current_principal"].quantize(CENT))} for item in loans.values()],"ledger_reclassification_posted":False,"note":"Cálculo auxiliar de presentación. No crea ni modifica comprobantes; la reclasificación contable requiere asiento trazable en período abierto."}
+ total=total.quantize(CENT,rounding=ROUND_HALF_UP)
+ ledger_current=_ledger_account_balance(db,ctx.business_id,"2103",as_of_date)
+ pending_reclassification=(total-ledger_current).quantize(CENT,rounding=ROUND_HALF_UP)
+ return {"as_of_date":as_of_date.isoformat(),"window_end":cutoff.isoformat(),"currency":"COP","method":"UNPAID_PRINCIPAL_DUE_ON_OR_BEFORE_NEXT_12_MONTHS","current_principal_total":str(total),"ledger_current_portion":str(ledger_current),"pending_reclassification":str(pending_reclassification),"ledger_reclassification_posted":pending_reclassification==0,"loans":[{**item,"current_principal":str(item["current_principal"].quantize(CENT))} for item in loans.values()],"note":"La porción corriente se calcula sobre capital pendiente con vencimiento hasta los próximos 12 meses, incluidos vencimientos vencidos. El saldo contable se contrasta contra la cuenta 2103; el endpoint GET no crea movimientos."}
+
+
+@router.post("/current-portion/reclassify",status_code=status.HTTP_201_CREATED,summary="Preparar comprobante borrador de reclasificación de deuda")
+def prepare_current_portion_reclassification(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ _write(ctx)
+ total=_current_portion_total(db,ctx.business_id,as_of_date)
+ current_balance=_ledger_account_balance(db,ctx.business_id,"2103",as_of_date)
+ delta=(total-current_balance).quantize(CENT,rounding=ROUND_HALF_UP)
+ if delta==0:
+  return {"status":"NO_CHANGE","current_principal_total":str(total),"ledger_current_portion":str(current_balance),"message":"La porción corriente ya coincide con el saldo contable de la cuenta 2103."}
+
+ period=db.execute(text("""
+ SELECT id,status FROM accounting_periods
+ WHERE business_id=:business_id AND period_year=:year AND period_month=:month
+ FOR UPDATE
+ """),{"business_id":str(ctx.business_id),"year":as_of_date.year,"month":as_of_date.month}).mappings().first()
+ if not period or period["status"] not in {"OPEN","REOPENED"}:
+  raise HTTPException(status_code=409,detail="Se requiere un período contable abierto para preparar la reclasificación.")
+ accounts=db.execute(text("""
+ SELECT code,id FROM chart_of_accounts
+ WHERE business_id=:business_id AND code IN ('2201','2103') AND is_active=TRUE AND is_postable=TRUE
+ """),{"business_id":str(ctx.business_id)}).mappings().all()
+ account_ids={row["code"]:row["id"] for row in accounts}
+ if set(account_ids)!={"2201","2103"}:
+  raise HTTPException(status_code=409,detail="Faltan las cuentas imputables 2201 y 2103 para reclasificar la deuda.")
+ long_term_balance=_ledger_account_balance(db,ctx.business_id,"2201",as_of_date)
+ if delta>0 and long_term_balance<delta:
+  raise HTTPException(status_code=409,detail="La cuenta 2201 no tiene saldo suficiente para trasladar la porción corriente calculada.")
+ if delta<0 and current_balance<abs(delta):
+  raise HTTPException(status_code=409,detail="La cuenta 2103 no tiene saldo suficiente para revertir la reclasificación anterior.")
+
+ event_id=f"CURRENT_PORTION:{ctx.business_id}:{as_of_date.isoformat()}:{delta}"
+ db.execute(text("SELECT pg_advisory_xact_lock(hashtext('aquaconta_voucher_number'),hashtext(:business_id))"),{"business_id":str(ctx.business_id)})
+ existing=db.execute(text("""
+ SELECT id,voucher_number,status FROM accounting_vouchers
+ WHERE business_id=:business_id AND source_system='AQUACONTA' AND source_event_id=:event_id
+ """),{"business_id":str(ctx.business_id),"event_id":event_id}).mappings().first()
+ if existing:
+  return {"status":"EXISTS","voucher_id":str(existing["id"]),"voucher_number":existing["voucher_number"],"voucher_status":existing["status"],"amount":str(abs(delta)),"message":"Ya existe el comprobante de esta reclasificación; no se creó otro."}
+
+ last_number=db.execute(text("SELECT COALESCE(MAX(voucher_number),0) FROM accounting_vouchers WHERE business_id=:business_id"),{"business_id":str(ctx.business_id)}).scalar_one()
+ voucher_id=uuid4()
+ entry_id=uuid4()
+ voucher_number=int(last_number)+1
+ description=f"Reclasificación porción corriente de deuda al {as_of_date.isoformat()}"
+ db.execute(text("""
+ INSERT INTO accounting_vouchers
+ (id,business_id,voucher_number,voucher_type,description,status,source_system,source_event_id)
+ VALUES (:id,:business_id,:number,'ADJUSTMENT',:description,'DRAFT','AQUACONTA',:event_id)
+ """),{"id":str(voucher_id),"business_id":str(ctx.business_id),"number":voucher_number,"description":description,"event_id":event_id})
+ db.execute(text("""
+ INSERT INTO journal_entries(business_id,id,voucher_id,accounting_period_id,entry_date,description)
+ VALUES (:business_id,:id,:voucher_id,:period_id,:entry_date,:description)
+ """),{"business_id":str(ctx.business_id),"id":str(entry_id),"voucher_id":str(voucher_id),"period_id":str(period["id"]),"entry_date":as_of_date,"description":description})
+ if delta>0:
+  debit_code,credit_code="2201","2103"
+ else:
+  debit_code,credit_code="2103","2201"
+ amount=abs(delta)
+ db.execute(text("""
+ INSERT INTO journal_entry_lines(business_id,journal_entry_id,line_number,account_id,memo,debit,credit)
+ VALUES (:business_id,:entry_id,1,:debit_account,:memo,:amount,0),
+        (:business_id,:entry_id,2,:credit_account,:memo,0,:amount)
+ """),{"business_id":str(ctx.business_id),"entry_id":str(entry_id),"debit_account":str(account_ids[debit_code]),"credit_account":str(account_ids[credit_code]),"memo":"Reclasificación de capital entre pasivo corriente y no corriente","amount":amount})
+ db.commit()
+ return {"status":"DRAFT_CREATED","voucher_id":str(voucher_id),"voucher_number":voucher_number,"voucher_status":"DRAFT","amount":str(amount),"debit_account":debit_code,"credit_account":credit_code,"message":"Comprobante borrador creado. Revísalo y contabilízalo desde Comprobantes para aplicar la reclasificación."}
+
 
 @router.get("/{loan_id}",summary="Consultar saldo y tabla de amortización")
 def get_loan(loan_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
@@ -213,7 +309,7 @@ def apply_loan_payment(loan_id:UUID,payload:LoanPaymentCreate,ctx:AuthContext=De
  WHERE business_id=:business_id AND installment_id=:installment_id"""),{"business_id":str(ctx.business_id),"installment_id":str(payload.installment_id)}).one()
  if payload.principal_amount>Decimal(installment["principal_due"])-Decimal(sums[0]):raise HTTPException(status_code=409,detail="El pago supera el capital pendiente de la cuota.")
  if payload.interest_amount>Decimal(installment["interest_due"])-Decimal(sums[1]):raise HTTPException(status_code=409,detail="El pago supera los intereses pendientes de la cuota.")
- if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2201","DEBIT")!=payload.principal_amount:raise HTTPException(status_code=422,detail="El débito a obligaciones financieras (2201) debe coincidir exactamente con el capital aplicado.")
+ if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2201","DEBIT")+_voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"2103","DEBIT")!=payload.principal_amount:raise HTTPException(status_code=422,detail="El débito a obligaciones financieras corrientes y no corrientes (2103/2201) debe coincidir exactamente con el capital aplicado.")
  if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"5301","DEBIT")!=payload.interest_amount:raise HTTPException(status_code=422,detail="El débito a gastos financieros (5301) debe coincidir exactamente con los intereses aplicados.")
  if _voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1102","CREDIT")+_voucher_balance(db,ctx.business_id,payload.payment_voucher_id,"1101","CREDIT")!=payload.principal_amount+payload.interest_amount:raise HTTPException(status_code=422,detail="La salida de caja/bancos debe coincidir exactamente con el capital más los intereses aplicados.")
  try:
