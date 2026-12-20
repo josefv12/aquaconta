@@ -7,7 +7,7 @@ type Account = { id: string; code: string; name: string; is_postable: boolean; i
 type Period = { id: string; year: number; month: number; status: string }
 type ThirdParty = { id: string; display_name: string; party_type: string; is_active: boolean }
 type Line = { account_id: string; debit: string; credit: string; memo: string }
-type Voucher = { id: string; voucher_number: number; voucher_type: string; description: string; status: string; entry_date: string; debit_total: string; credit_total: string; lines: Line[] }
+type Voucher = { id: string; voucher_number: number; voucher_type: string; description: string; status: string; entry_date: string; reversal_of_voucher_id?: string | null; debit_total: string; credit_total: string; lines: Line[] }
 type VoucherDocument = { id: string; voucher_id: string; file_name: string; content_type: string; size_bytes: number; uploaded_at: string | null }
 const monthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre']
 const currency = new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:2})
@@ -103,6 +103,17 @@ export default function VouchersPage({token}:{token:string}) {
       window.setTimeout(()=>URL.revokeObjectURL(objectUrl), 60_000)
     } catch(err) { setError(err instanceof Error?err.message:'No fue posible descargar el soporte.') }
   }
+  async function reverseVoucher(id:string) {
+    const reason=window.prompt('Indica el motivo de la reversión (mínimo 3 caracteres):')
+    if(reason===null||reason.trim().length<3)return
+    setError('');setNotice('')
+    try {
+      const entryDate=new Date().toLocaleDateString('en-CA')
+      const result=await request('/vouchers/'+id+'/reverse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry_date:entryDate,reason:reason.trim()})})
+      setNotice('Comprobante revertido. Nuevo comprobante #'+result.reversal_voucher_number+'.')
+      await load()
+    } catch(err) {setError(err instanceof Error?err.message:'No fue posible revertir el comprobante.')}
+  }
   async function postVoucher(id:string) {
     setError('');setNotice('')
     try {await request('/vouchers/'+id+'/post',{method:'POST'});setNotice('Comprobante contabilizado correctamente.');await load()}
@@ -124,7 +135,7 @@ export default function VouchersPage({token}:{token:string}) {
       </form>
     </section>
     <section className="panel voucher-list-panel"><div className="panel-heading"><div><h2>Historial de comprobantes</h2><p>Los comprobantes contabilizados quedan protegidos contra edición.</p></div><button className="text-button" onClick={()=>void load()}><RefreshCw size={13}/> Actualizar</button></div>
-      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.voucher_type==='RECEIPT'?'Recibo':v.voucher_type==='PAYMENT'?'Egreso':v.voucher_type==='GENERAL'?'General':v.voucher_type}</td><td>{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td><div className="voucher-actions">{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}<label className="text-button voucher-attach"><Paperclip size={13}/> {uploadingId===v.id?'Subiendo…':'Adjuntar'}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={uploadingId===v.id} onChange={e=>{const file=e.target.files?.[0];void uploadDocument(v.id,file);e.currentTarget.value=''}}/></label><button type="button" className="text-button" onClick={()=>void loadDocuments(v.id)}>Soportes</button></div>{documents[v.id]?.map(doc=><div className="voucher-document" key={doc.id}><span>{doc.file_name} · {(doc.size_bytes/1024).toFixed(0)} KB</span><button type="button" className="text-button" title="Descargar soporte" onClick={()=>void downloadDocument(v.id,doc.id)}><Download size={13}/></button></div>)}</td></tr>)}</tbody></table></div>}
+      {loading?<div className="table-empty">Cargando comprobantes…</div>:vouchers.length===0?<div className="table-empty"><div className="empty-icon small"><FileText size={18}/></div>No hay comprobantes todavía.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Número</th><th>Fecha</th><th>Tipo</th><th>Descripción</th><th>Débito</th><th>Crédito</th><th>Estado</th><th></th></tr></thead><tbody>{vouchers.map(v=><tr key={v.id}><td>#{v.voucher_number}</td><td>{v.entry_date}</td><td>{v.voucher_type==='RECEIPT'?'Recibo':v.voucher_type==='PAYMENT'?'Egreso':v.voucher_type==='GENERAL'?'General':v.voucher_type}</td><td>{v.reversal_of_voucher_id?'Reversión · ':''}{v.description}</td><td>{currency.format(Number(v.debit_total))}</td><td>{currency.format(Number(v.credit_total))}</td><td><span className={'voucher-status '+(v.status==='POSTED'?'posted':'draft')}>{v.status==='POSTED'?'Contabilizado':'Borrador'}</span></td><td><div className="voucher-actions">{v.status==='DRAFT'&&<button className="text-button" onClick={()=>void postVoucher(v.id)}>Contabilizar</button>}{v.status==='POSTED'&&<button className="text-button" onClick={()=>void reverseVoucher(v.id)}>Revertir</button>}{v.status==='REVERSED'&&<span className="voucher-status draft">Revertido</span>}<label className="text-button voucher-attach"><Paperclip size={13}/> {uploadingId===v.id?'Subiendo…':'Adjuntar'}<input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" disabled={uploadingId===v.id} onChange={e=>{const file=e.target.files?.[0];void uploadDocument(v.id,file);e.currentTarget.value=''}}/></label><button type="button" className="text-button" onClick={()=>void loadDocuments(v.id)}>Soportes</button></div>{documents[v.id]?.map(doc=><div className="voucher-document" key={doc.id}><span>{doc.file_name} · {(doc.size_bytes/1024).toFixed(0)} KB</span><button type="button" className="text-button" title="Descargar soporte" onClick={()=>void downloadDocument(v.id,doc.id)}><Download size={13}/></button></div>)}</td></tr>)}</tbody></table></div>}
     </section>
   </>
 }
