@@ -35,7 +35,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
 ## Migraciones Neon
-Migraciones 001–017:
+Migraciones 001–018 (incluye la versión suplementaria 009a):
 1. Núcleo contable.
 2. Integridad contable.
 3. Autenticación.
@@ -52,18 +52,18 @@ Migraciones 001–017:
 14. Obligaciones financieras, amortización y aplicaciones de pagos.
 15. Referencias explícitas y únicas para reversos contables.
 16. Restricción única para impedir reutilizar comprobantes de egreso en aplicaciones de cuotas de préstamos.
-17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.
+17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.\n18. Metadatos de soportes adjuntos a comprobantes.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación CI del commit `becaa4b`: backend y frontend aprobados; compilación backend, **107 pruebas backend**, auditoría npm y build TypeScript/Vite completados correctamente. Se añadieron controles de permisos para sincronización y distribución de gastos Biofloc, protección de contabilización frente al cierre concurrente de períodos y bloqueo de reapertura ordinaria de diciembre después del cierre anual.
+- CI más reciente verificado antes de los últimos cambios de migración: backend y frontend aprobados; **110 pruebas backend**, auditoría npm y build TypeScript/Vite completados correctamente. Los últimos cambios agregan pruebas del runner y migraciones reproducibles para terceros y soportes; su CI está pendiente.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- Render sigue publicando el commit `7b62749`; la rama ya avanzó más allá de ese SHA. Confirmar el despliegue de la rama actual y comprobar salud de API y web después de cada publicación.
+- Render sigue publicando el commit `7b62749`; la rama ya avanzó más allá de ese SHA. Confirmar el despliegue de la rama actual y comprobar salud de API y web después de cada publicación. El endpoint `/api/v1/health` ahora valida conexión a PostgreSQL; aún falta desplegar y verificar esa comprobación.
 - Completar pruebas autenticadas de extremo a extremo con datos aislados para cartera, conciliación, presupuestos y préstamos; las pruebas unitarias no sustituyen esta validación.
 - Completar pruebas de concurrencia para contabilización/cierre de períodos, sincronización Biofloc y aplicaciones de pagos.
 - Verificar los informes contra extractos y soportes externos reales.
