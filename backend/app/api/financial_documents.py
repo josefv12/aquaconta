@@ -88,6 +88,20 @@ def create_financial_document(payload: FinancialDocumentCreate,ctx: AuthContext=
         raise HTTPException(status_code=409,detail="El documento ya existe o incumple una restricción de integridad.") from exc
     return _document_payload(db,doc,_business_today(db,ctx.business_id))
 
+@router.get("/{document_id}/applications",summary="Consultar historial de abonos de un documento")
+def list_payment_applications(document_id: UUID,ctx: AuthContext=Depends(get_auth_context),db: Session=Depends(get_db))->list[dict]:
+    doc=db.scalar(select(FinancialDocument.id).where(FinancialDocument.id==document_id,FinancialDocument.business_id==ctx.business_id))
+    if doc is None:
+        raise HTTPException(status_code=404,detail="Documento no encontrado.")
+    rows=db.execute(
+        select(PaymentApplication,Voucher,JournalEntry)
+        .join(Voucher,(Voucher.business_id==PaymentApplication.business_id)&(Voucher.id==PaymentApplication.payment_voucher_id))
+        .join(JournalEntry,(JournalEntry.business_id==Voucher.business_id)&(JournalEntry.voucher_id==Voucher.id))
+        .where(PaymentApplication.business_id==ctx.business_id,PaymentApplication.financial_document_id==document_id,Voucher.status=="POSTED")
+        .order_by(PaymentApplication.applied_at,PaymentApplication.id)
+    ).all()
+    return [{"id":str(app.id),"amount":str(app.amount),"memo":app.memo,"applied_at":app.applied_at.isoformat() if app.applied_at else None,"voucher_id":str(voucher.id),"voucher_number":voucher.voucher_number,"voucher_type":voucher.voucher_type,"description":voucher.description,"entry_date":entry.entry_date.isoformat()} for app,voucher,entry in rows]
+
 @router.post("/{document_id}/applications",status_code=status.HTTP_201_CREATED,summary="Aplicar pago o abono a documento")
 def apply_payment(document_id: UUID,payload: PaymentApplicationCreate,ctx: AuthContext=Depends(get_auth_context),db: Session=Depends(get_db))->dict:
     if ctx.role not in WRITE_ROLES: raise HTTPException(status_code=403,detail="No tienes permisos para aplicar pagos.")
