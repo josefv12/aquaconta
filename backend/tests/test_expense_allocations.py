@@ -41,3 +41,23 @@ def test_allocation_allows_exact_remaining_balance():
 def test_only_active_cycles_can_receive_allocations(status, expected):
     from app.api.integrations_biofloc import _is_active_cycle
     assert _is_active_cycle(status) is expected
+
+
+def test_biofloc_write_guard_rejects_viewer():
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from app.api.deps import AuthContext
+    from app.api.integrations_biofloc import _require_write
+    ctx = AuthContext(user_id=uuid4(), business_id=uuid4(), role="VIEWER", email="viewer@example.test")
+    with pytest.raises(HTTPException) as exc:
+        _require_write(ctx)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize("role", ["OWNER", "ADMIN", "ACCOUNTANT"])
+def test_biofloc_write_guard_accepts_finance_roles(role):
+    from uuid import uuid4
+    from app.api.deps import AuthContext
+    from app.api.integrations_biofloc import _require_write
+    ctx = AuthContext(user_id=uuid4(), business_id=uuid4(), role=role, email="user@example.test")
+    _require_write(ctx)
