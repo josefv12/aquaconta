@@ -65,7 +65,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- CI de la rama `feature/accounting-foundation`, commit `42548e3`: backend **162 pruebas aprobadas**, compilación correcta; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 2 pruebas Playwright aprobadas.
+- CI de la rama `feature/accounting-foundation`, commit funcional `9396b90`: backend **163 pruebas aprobadas**, compilación correcta; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 3 pruebas Playwright aprobadas.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
@@ -75,7 +75,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Completar validación autenticada de los módulos de cartera, cuentas por pagar, préstamos, conciliación y cierre con datos de prueba aislados o movimientos reales autorizados. La base actual no contiene terceros, documentos de cartera, préstamos, conciliaciones ni presupuestos.
 - Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
 - Mantener bloqueada la reversión directa de comprobantes vinculados a auxiliares hasta definir un proceso trazable de reversión de esos documentos y sus aplicaciones.
-- Validar el cierre anual con un ejercicio de prueba después del cierre del ejercicio; no ejecutar el cierre 2026 antes del 31 de diciembre.
+- El cierre anual histórico de 2025 ya se valida en E2E; no ejecutar el cierre real de 2026 antes del 31 de diciembre y de completar la revisión de sus saldos.
 - Completar la revisión visual/autenticada de todas las pantallas y permisos; Playwright cubre login, panel principal y vista financiera del ciclo con respuestas BIOFLOC simuladas, pero no todos los módulos ni la conexión visual con el espejo real.
 - Obtener revisión contable profesional de las políticas de reconocimiento, inventario biológico, costo de ventas, flujo de efectivo y cierre anual antes de certificar los estados.
 
