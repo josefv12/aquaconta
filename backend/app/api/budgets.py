@@ -90,7 +90,7 @@ def get_budget(budget_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Sessi
   JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
   WHERE jl.business_id=l.business_id AND jl.account_id=l.account_id
    AND (l.production_cycle_id IS NULL OR jl.production_cycle_id=l.production_cycle_id)
-   AND je.entry_date BETWEEN :start AND :end AND v.status='POSTED'),0) AS actual_signed
+   AND je.entry_date BETWEEN :start AND :end AND v.status IN ('POSTED','REVERSED')),0) AS actual_signed
  FROM financial_budget_lines l JOIN chart_of_accounts a ON a.business_id=l.business_id AND a.id=l.account_id
  LEFT JOIN production_cycles_mirror c ON c.business_id=l.business_id AND c.id=l.production_cycle_id
  WHERE l.business_id=:business_id AND l.budget_id=:budget_id ORDER BY a.code,c.cycle_code NULLS FIRST
