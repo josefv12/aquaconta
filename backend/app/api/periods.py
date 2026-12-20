@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +10,7 @@ from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
 from app.models.accounting import (
     AccountingPeriod,
+    ChartOfAccount,
     JournalEntry,
     JournalEntryLine,
     Voucher,
@@ -97,7 +99,7 @@ def annual_close_readiness(
     ).all()
     by_month = {period.period_month: period for period in periods}
     missing_months = [month for month in range(1, 13) if month not in by_month]
-    non_closed_months = [month for month, period in by_month.items() if period.status != "CLOSED"]
+    non_closed_months = [month for month, period in by_month.items() if (month < 12 and period.status != "CLOSED") or (month == 12 and period.status not in {"OPEN", "REOPENED"})]
     draft_count = db.scalar(
         select(func.count(Voucher.id))
         .join(JournalEntry, and_(JournalEntry.voucher_id == Voucher.id, JournalEntry.business_id == Voucher.business_id))
@@ -151,7 +153,7 @@ def annual_close_readiness(
         blockers.append("Faltan cuentas patrimoniales activas e imputables: " + ", ".join(missing_accounts) + ".")
     if existing_close:
         blockers.append("Ya existe un comprobante de cierre anual para este ejercicio.")
-    if date.today() <= date(year, 12, 31):
+    if datetime.now(ZoneInfo("America/Bogota")).date() <= date(year, 12, 31):
         blockers.append("El ejercicio todavía no ha terminado.")
     return {
         "year": year,
@@ -169,6 +171,200 @@ def annual_close_readiness(
         "blockers": blockers,
         "note": "Esta validación es de solo lectura. No genera comprobantes ni cierra períodos.",
     }
+
+
+
+def build_annual_closing_lines(rows: list[dict], retained_earnings_id: UUID, current_result_id: UUID, year: int) -> tuple[list[dict], Decimal]:
+    lines: list[dict] = []
+    annual_result = Decimal("0.00")
+    for row in rows:
+        debit = Decimal(row["debit_total"])
+        credit = Decimal(row["credit_total"])
+        normal_balance = row["normal_balance"]
+        balance = debit - credit if normal_balance == "D" else credit - debit
+        if row["account_type"] == "REVENUE":
+            annual_result += credit - debit
+        else:
+            annual_result += debit - credit
+        if balance == 0:
+            continue
+        close_debit = balance < 0 if normal_balance == "D" else balance > 0
+        lines.append({
+            "account_id": row["account_id"],
+            "debit": abs(balance) if close_debit else Decimal("0.00"),
+            "credit": Decimal("0.00") if close_debit else abs(balance),
+            "memo": f"Cierre anual {year}: cancelación de {row['code']} - {row['name']}",
+        })
+    if annual_result > 0:
+        lines.extend([
+            {"account_id": current_result_id, "debit": Decimal("0.00"), "credit": annual_result, "memo": f"Traslado del resultado {year} a resultado del ejercicio"},
+            {"account_id": current_result_id, "debit": annual_result, "credit": Decimal("0.00"), "memo": f"Cancelación de resultado del ejercicio {year}"},
+            {"account_id": retained_earnings_id, "debit": Decimal("0.00"), "credit": annual_result, "memo": f"Traslado del resultado {year} a resultados acumulados"},
+        ])
+    elif annual_result < 0:
+        loss = abs(annual_result)
+        lines.extend([
+            {"account_id": current_result_id, "debit": loss, "credit": Decimal("0.00"), "memo": f"Reconocimiento de pérdida del ejercicio {year}"},
+            {"account_id": current_result_id, "debit": Decimal("0.00"), "credit": loss, "memo": f"Cancelación de resultado del ejercicio {year}"},
+            {"account_id": retained_earnings_id, "debit": loss, "credit": Decimal("0.00"), "memo": f"Traslado de pérdida del ejercicio {year} a resultados acumulados"},
+        ])
+    debit_total = sum((line["debit"] for line in lines), Decimal("0.00"))
+    credit_total = sum((line["credit"] for line in lines), Decimal("0.00"))
+    if debit_total != credit_total:
+        raise ValueError("El asiento de cierre anual no está balanceado.")
+    return lines, annual_result
+
+
+@router.post("/annual-close/{year}", status_code=201, summary="Cerrar ejercicio y trasladar resultado a resultados acumulados")
+def close_annual_period(
+    year: int,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if ctx.role not in {"OWNER", "ADMIN"}:
+        raise HTTPException(status_code=403, detail="Solo el propietario o administrador puede ejecutar el cierre anual.")
+    if year < 2000 or year > 2200:
+        raise HTTPException(status_code=422, detail="El año debe estar entre 2000 y 2200.")
+    if datetime.now(ZoneInfo("America/Bogota")).date() <= date(year, 12, 31):
+        raise HTTPException(status_code=409, detail="El ejercicio solo puede cerrarse después del 31 de diciembre.")
+    try:
+        db.execute(
+            select(AccountingPeriod.id)
+            .where(AccountingPeriod.business_id == ctx.business_id, AccountingPeriod.period_year == year)
+            .with_for_update()
+        ).all()
+        periods = db.scalars(
+            select(AccountingPeriod)
+            .where(AccountingPeriod.business_id == ctx.business_id, AccountingPeriod.period_year == year)
+            .order_by(AccountingPeriod.period_month)
+            .with_for_update()
+        ).all()
+        by_month = {period.period_month: period for period in periods}
+        missing = [month for month in range(1, 13) if month not in by_month]
+        if missing:
+            raise HTTPException(status_code=409, detail="Faltan períodos mensuales: " + ", ".join(map(str, missing)) + ".")
+        invalid = [month for month in range(1, 12) if by_month[month].status != "CLOSED"]
+        if invalid:
+            raise HTTPException(status_code=409, detail="Los períodos de enero a noviembre deben estar cerrados: " + ", ".join(map(str, invalid)) + ".")
+        december = by_month[12]
+        if december.status not in {"OPEN", "REOPENED"}:
+            raise HTTPException(status_code=409, detail="Diciembre debe permanecer abierto para registrar el comprobante de cierre.")
+        drafts = db.scalar(
+            select(func.count(Voucher.id))
+            .join(JournalEntry, and_(JournalEntry.voucher_id == Voucher.id, JournalEntry.business_id == Voucher.business_id))
+            .where(Voucher.business_id == ctx.business_id, JournalEntry.accounting_period_id.in_([p.id for p in periods]), Voucher.status == "DRAFT")
+        ) or 0
+        if drafts:
+            raise HTTPException(status_code=409, detail=f"Hay {drafts} comprobantes en borrador dentro del ejercicio.")
+        existing = db.scalar(
+            select(Voucher.id).where(
+                Voucher.business_id == ctx.business_id,
+                Voucher.voucher_type == "CLOSING",
+                Voucher.external_reference == f"CIERRE-ANUAL-{year}",
+                Voucher.status != "VOID",
+            )
+        )
+        if existing:
+            raise HTTPException(status_code=409, detail="Ya existe un comprobante de cierre para este ejercicio.")
+        accounts = db.execute(
+            select(ChartOfAccount).where(
+                ChartOfAccount.business_id == ctx.business_id,
+                ChartOfAccount.code.in_(["3201", "3301"]),
+                ChartOfAccount.is_active.is_(True),
+                ChartOfAccount.is_postable.is_(True),
+            ).with_for_update()
+        ).scalars().all()
+        account_map = {account.code: account for account in accounts}
+        if "3201" not in account_map or "3301" not in account_map:
+            raise HTTPException(status_code=409, detail="Se requieren las cuentas 3201 y 3301 activas e imputables.")
+        result_rows = db.execute(
+            select(
+                ChartOfAccount.id.label("account_id"),
+                ChartOfAccount.code,
+                ChartOfAccount.name,
+                ChartOfAccount.account_type,
+                ChartOfAccount.normal_balance,
+                func.coalesce(func.sum(JournalEntryLine.debit), 0).label("debit_total"),
+                func.coalesce(func.sum(JournalEntryLine.credit), 0).label("credit_total"),
+            )
+            .join(JournalEntryLine, and_(JournalEntryLine.account_id == ChartOfAccount.id, JournalEntryLine.business_id == ctx.business_id))
+            .join(JournalEntry, and_(JournalEntry.id == JournalEntryLine.journal_entry_id, JournalEntry.business_id == ctx.business_id))
+            .join(Voucher, and_(Voucher.id == JournalEntry.voucher_id, Voucher.business_id == ctx.business_id))
+            .where(
+                ChartOfAccount.business_id == ctx.business_id,
+                JournalEntry.entry_date >= date(year, 1, 1),
+                JournalEntry.entry_date <= date(year, 12, 31),
+                Voucher.status == "POSTED",
+                ChartOfAccount.account_type.in_(["REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"]),
+            )
+            .group_by(ChartOfAccount.id, ChartOfAccount.code, ChartOfAccount.name, ChartOfAccount.account_type, ChartOfAccount.normal_balance)
+            .order_by(ChartOfAccount.code)
+        ).mappings().all()
+        if not result_rows:
+            raise HTTPException(status_code=409, detail="No hay movimientos de ingresos o gastos para cerrar en este ejercicio.")
+        closing_lines, annual_result = build_annual_closing_lines(
+            [dict(row) for row in result_rows],
+            account_map["3201"].id,
+            account_map["3301"].id,
+            year,
+        )
+        if len(closing_lines) < 2:
+            raise HTTPException(status_code=409, detail="No hay saldos de resultados que requieran cierre.")
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext('aquaconta_voucher_number'), hashtext(:business_id))"), {"business_id": str(ctx.business_id)})
+        last_number = db.scalar(select(func.max(Voucher.voucher_number)).where(Voucher.business_id == ctx.business_id)) or 0
+        voucher = Voucher(
+            business_id=ctx.business_id,
+            voucher_number=last_number + 1,
+            voucher_type="CLOSING",
+            description=f"Cierre contable anual {year} y traslado a resultados acumulados",
+            external_reference=f"CIERRE-ANUAL-{year}",
+            status="DRAFT",
+        )
+        db.add(voucher)
+        db.flush()
+        entry = JournalEntry(
+            business_id=ctx.business_id,
+            voucher_id=voucher.id,
+            accounting_period_id=december.id,
+            entry_date=date(year, 12, 31),
+            description=voucher.description,
+        )
+        db.add(entry)
+        db.flush()
+        db.add_all([
+            JournalEntryLine(
+                business_id=ctx.business_id,
+                journal_entry_id=entry.id,
+                line_number=index,
+                account_id=line["account_id"],
+                memo=line["memo"],
+                debit=line["debit"],
+                credit=line["credit"],
+            )
+            for index, line in enumerate(closing_lines, start=1)
+        ])
+        db.flush()
+        voucher.status = "POSTED"
+        voucher.posted_at = datetime.now(timezone.utc)
+        december.status = "CLOSED"
+        december.closed_at = datetime.now(timezone.utc)
+        db.commit()
+        return {
+            "year": year,
+            "voucher_id": str(voucher.id),
+            "voucher_number": voucher.voucher_number,
+            "status": voucher.status,
+            "annual_result": str(annual_result.quantize(Decimal("0.01"))),
+            "result_transferred_to_account": "3201",
+            "period_december_status": december.status,
+            "message": "Ejercicio cerrado y resultado trasladado a resultados acumulados.",
+        }
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No fue posible ejecutar el cierre anual; no se confirmaron cambios.") from exc
 
 
 @router.post("/{period_id}/close", summary="Cerrar período contable")
