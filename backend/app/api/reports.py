@@ -602,7 +602,7 @@ def cash_flow(
     # activity classification remains an approximation and its difference
     # is shown explicitly rather than hidden.
     net_change = closing_cash_balance - opening_cash_balance
-    reconciliation_difference = net_change - classified_net_change
+    reconciliation_difference = net_change - classified_net_change - unclassified_cash_flow
     return {
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
