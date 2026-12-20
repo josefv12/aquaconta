@@ -138,7 +138,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "id": uuid4(),
             "name": "Alimentación ciclo",
             "period_start": date(2026, 12, 1),
-            "period_end": date(2027, 3, 3),
+            "period_end": date(2027, 4, 14),
             "planned_amount": Decimal("1000000.00"),
             "actual_amount": Decimal("200000.00"),
         }],
@@ -151,7 +151,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
     assert result["projected"]["budgets"][0]["remaining"] == Decimal("800000.00")
     assert result["cycle"]["estimated_harvest_date"] == "2027-04-14"
     assert result["projected"]["cycle_closing_date"] is None
-    assert result["projected"]["harvest_target_date"] == "2027-03-03"
+    assert result["projected"]["harvest_target_date"] == "2027-04-14"
     assert result["projected"]["complete_through_harvest"] is True
 
 
@@ -190,13 +190,27 @@ def test_budget_coverage_requires_a_known_harvest_date():
 
 
 
-def test_aquaconta_harvest_target_uses_twenty_weeks_not_biofloc_six_month_estimate():
+def test_source_estimated_harvest_date_takes_precedence_over_default_target():
+    assert cycle_harvest_target_date(
+        date(2026, 10, 14), None, date(2027, 4, 14)
+    ) == date(2027, 4, 14)
+
+
+def test_twenty_week_target_is_only_a_fallback_without_source_estimate():
     assert cycle_harvest_target_date(
         date(2026, 10, 14), None
     ) == date(2027, 3, 3)
 
 
-def test_actual_cycle_closing_date_overrides_estimated_target():
+def test_actual_cycle_closing_date_overrides_source_estimated_target():
     assert cycle_harvest_target_date(
-        date(2026, 10, 14), date(2027, 1, 31)
+        date(2026, 10, 14), date(2027, 1, 31), date(2027, 4, 14)
     ) == date(2027, 1, 31)
+
+
+def test_budget_ending_at_default_target_does_not_cover_source_harvest_date():
+    assert not has_continuous_budget_coverage(
+        [(date(2026, 12, 1), date(2027, 3, 3))],
+        date(2026, 12, 20),
+        cycle_harvest_target_date(date(2026, 10, 14), None, date(2027, 4, 14)),
+    )
