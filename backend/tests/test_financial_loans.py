@@ -12,5 +12,5 @@ def test_interest_schedule_reduces_principal_and_has_final_installment():
     payment,rows=amortization_schedule(Decimal("12000.00"),Decimal("12.0000"),12,date(2027,1,31))
     assert payment>Decimal("1000.00")
     assert rows[-1]["principal_due"]>0
-    assert rows[-1]["due_date"]==date(2028,1,31)
+    assert rows[-1]["due_date"]==date(2027,12,31)
     assert sum((r["principal_due"] for r in rows),Decimal("0.00"))==Decimal("12000.00")
