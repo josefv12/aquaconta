@@ -106,7 +106,7 @@ function BioflocExpensesPage({token}:{token:string}) {
       if(!expenseResponse.ok)throw new Error(expenseBody.detail||"No fue posible consultar los gastos.")
       if(!cycleResponse.ok)throw new Error(cycleBody.detail||"No fue posible consultar los ciclos.")
       setData(expenseBody as BioflocExpenseResponse)
-      setCycles((cycleBody.cycles||[]).map((x:BioflocCycle&{id?:string})=>({id:x.id||"",source_cycle_id:x.source_cycle_id,cycle_code:x.cycle_code,status:x.status})).filter((x:AllocationCycle)=>x.id))
+      setCycles((cycleBody.cycles||[]).map((x:BioflocCycle&{id?:string})=>({id:x.id||"",source_cycle_id:x.source_cycle_id,cycle_code:x.cycle_code,status:x.status})).filter((x:AllocationCycle)=>x.id&&String(x.status||"").trim().toUpperCase()==="ACTIVO"))
     }catch(err){setError(err instanceof Error?err.message:"Error de conexión.")}
     finally{setLoading(false)}
   }

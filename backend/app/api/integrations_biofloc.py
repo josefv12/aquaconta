@@ -139,6 +139,9 @@ def _expense_destination(source_cycle_id, source_tank_id):
         return "TANK_PENDING"
     return "GENERAL"
 
+def _is_active_cycle(status) -> bool:
+    return str(status or "").strip().upper() == "ACTIVO"
+
 
 @router.get("/expenses", summary="Gastos sincronizados desde Biofloc")
 def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
@@ -223,11 +226,11 @@ def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
         if _expense_destination(expense["source_cycle_id"], expense["source_tank_id"]) == "CYCLE":
             raise HTTPException(status_code=409, detail="El gasto ya está asociado a un lote y no puede distribuirse otra vez.")
         cycle = db.execute(text("""
-            SELECT id FROM production_cycles_mirror
+            SELECT id, status FROM production_cycles_mirror
             WHERE id=:cycle_id AND business_id=:business_id
-        """), {"cycle_id": payload.target_cycle_id, "business_id": str(ctx.business_id)}).first()
-        if not cycle:
-            raise HTTPException(status_code=404, detail="El ciclo destino no existe en esta empresa.")
+        """), {"cycle_id": payload.target_cycle_id, "business_id": str(ctx.business_id)}).mappings().first()
+        if not cycle or not _is_active_cycle(cycle["status"]):
+            raise HTTPException(status_code=409, detail="El ciclo destino debe estar activo para recibir una distribución.")
         allocated = db.execute(text("""
             SELECT COALESCE(SUM(amount),0) FROM biofloc_expense_allocations
             WHERE business_id=:business_id AND source_record_id=:record_id

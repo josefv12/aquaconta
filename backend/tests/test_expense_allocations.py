@@ -32,3 +32,12 @@ def test_allocation_rejects_invalid_or_excess_amount(amount, original, allocated
 
 def test_allocation_allows_exact_remaining_balance():
     assert _validate_allocation_amount(Decimal("60"), Decimal("100"), Decimal("40")) == Decimal("60.00")
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [("ACTIVO", True), ("activo", True), (" Producción ", False), ("FINALIZADO", False), (None, False), ("", False)],
+)
+def test_only_active_cycles_can_receive_allocations(status, expected):
+    from app.api.integrations_biofloc import _is_active_cycle
+    assert _is_active_cycle(status) is expected
