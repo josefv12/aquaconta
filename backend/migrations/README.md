@@ -2,18 +2,30 @@
 
 Las migraciones son exclusivas de AquaConta y se ejecutan explícitamente; la API no las aplica al iniciar.
 
-1. Confirmar respaldo de Neon y apuntar DATABASE_URL al entorno correcto.
-2. Revisar los SQL pendientes.
-3. Ejecutar: `PYTHONPATH=backend python -m app.db.migrate`
+## Procedimiento seguro
+
+1. Confirmar respaldo de Neon y apuntar `DATABASE_URL` al entorno correcto.
+2. Revisar los archivos SQL pendientes y comparar el esquema actual.
+3. Ejecutar: `PYTHONPATH=backend python -m app.db.migrate`.
 4. Verificar `schema_migrations` y los objetos antes de desplegar código dependiente.
+5. No ejecutar pruebas que creen movimientos contables en la base productiva.
 
-El ejecutor usa advisory lock transaccional, rechaza versiones duplicadas y registra cada migración en la misma transacción. Las ya registradas se omiten. No modifica ni elimina datos de negocio.
+El ejecutor usa un advisory lock transaccional, rechaza versiones duplicadas y registra cada migración en la misma transacción. Las migraciones ya registradas se omiten. No modifica ni elimina datos de negocio.
 
-Historial: 001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 009a registro de terceros (necesario antes de 010); 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 refuerza la integridad de coincidencias bancarias por empresa; 013 presupuestos; 014 obligaciones financieras y amortización; 015 reversos contables; 016 restricción única para aplicaciones de cuotas; 017 elimina el índice redundante de 016; 018 metadatos de soportes adjuntos a comprobantes; 019 fecha estimada de cosecha espejada desde Biofloc. Las asignaciones Biofloc siguen sin generar asientos ni modificar la fuente.
+## Historial versionado
 
-La creación de períodos mensuales y el cierre anual se implementan en la API y no requieren una migración adicional. El cierre anual genera un comprobante contable inmutable y cierra diciembre en la misma transacción; verificar previamente el endpoint de disponibilidad y no ejecutar en producción sin respaldo y revisión del ejercicio.
+001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 009a registro de terceros (necesario antes de 010); 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 integridad de coincidencias bancarias por empresa; 013 presupuestos; 014 obligaciones financieras y amortización; 015 reversos contables; 016 restricción única para aplicaciones de cuotas; 017 elimina el índice redundante de 016; 018 metadatos de soportes adjuntos a comprobantes; 019 fecha estimada de cosecha espejada desde Biofloc.
 
-- La creación de conciliaciones bloquea la fila de la cuenta de caja/bancos mientras valida períodos superpuestos, serializando solicitudes concurrentes para la misma cuenta.
-\n\nLas versiones suplementarias con sufijo, como `009a`, se ordenan entre `009` y `010`. El registro de terceros y los metadatos de soportes ya existían en la base productiva, pero no estaban representados por archivos de migración; 009a y 018 incorporan esas definiciones al historial reproducible. En producción deben aplicarse/verificarse explícitamente y registrar su versión; no se han aplicado desde esta auditoría.\n
+Las versiones suplementarias con sufijo, como `009a`, se ordenan entre `009` y `010`. La creación de períodos mensuales y el cierre anual se implementan en la API y no requieren una migración adicional. El cierre anual genera un comprobante contable inmutable y cierra diciembre en la misma transacción; verificar previamente el endpoint de disponibilidad y no ejecutarlo en producción sin respaldo y revisión del ejercicio.
 
-La migración 019 conserva por separado la fecha estimada de cosecha que expone Biofloc. Esa fecha se muestra como referencia de origen, pero AquaConta mantiene su objetivo financiero de 20 semanas; el cálculo de cobertura presupuestal no adopta automáticamente la estimación de seis meses de Biofloc. Una fecha real de cierre registrada prevalece sobre el objetivo de 20 semanas.
+## Estado de Neon productivo — 20 de diciembre de 2026
+
+Las migraciones suplementarias `009a`, `018` y `019` fueron aplicadas en una sola transacción a la rama principal de Neon después de crear el respaldo `aquaconta-preprod-backup-20261220` (`br-hidden-hat-aw29crb8`). La verificación posterior confirmó 20 versiones registradas (001–019, incluyendo 009a), las restricciones e índices de terceros y soportes, y la columna `production_cycles_mirror.estimated_harvest_date`.
+
+Los registros contables y los 706 registros espejo observados se conservaron. No se crearon asientos, pagos, préstamos, conciliaciones ni cierres ficticios. La tabla de soportes conservó sus dos filas existentes. La aplicación de estas migraciones no equivale a una certificación contable ni sustituye las pruebas E2E autenticadas.
+
+## Reglas de integración Biofloc
+
+Las asignaciones Biofloc no generan asientos ni modifican el sistema fuente. La migración 019 conserva por separado la fecha estimada de cosecha que expone Biofloc. Esa fecha se muestra como referencia de origen, pero AquaConta mantiene su objetivo financiero de 20 semanas; el cálculo de cobertura presupuestal no adopta automáticamente la estimación de seis meses de Biofloc. Una fecha real de cierre registrada prevalece sobre el objetivo de 20 semanas.
+
+La sincronización no inventa paginación cuando los endpoints de origen no la ofrecen. El tratamiento de registros eliminados en el origen (tombstones) sigue pendiente de una política explícita para proteger trazabilidad histórica y asignaciones financieras.
