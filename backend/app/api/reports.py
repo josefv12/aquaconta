@@ -80,6 +80,40 @@ def income_statement_lines_query(business_id: UUID):
     return posted_lines_query(business_id).where(Voucher.voucher_type != "CLOSING")
 
 
+def cash_balance_query(business_id: UUID, as_of_date: date):
+    """Cash and bank balance through a date, using posted 1101/1102 ledger lines."""
+    return (
+        select(func.coalesce(func.sum(JournalEntryLine.debit - JournalEntryLine.credit), 0))
+        .join(
+            JournalEntry,
+            and_(
+                JournalEntry.id == JournalEntryLine.journal_entry_id,
+                JournalEntry.business_id == JournalEntryLine.business_id,
+            ),
+        )
+        .join(
+            Voucher,
+            and_(
+                Voucher.id == JournalEntry.voucher_id,
+                Voucher.business_id == JournalEntry.business_id,
+            ),
+        )
+        .join(
+            ChartOfAccount,
+            and_(
+                ChartOfAccount.id == JournalEntryLine.account_id,
+                ChartOfAccount.business_id == JournalEntryLine.business_id,
+            ),
+        )
+        .where(
+            JournalEntry.business_id == business_id,
+            JournalEntry.entry_date <= as_of_date,
+            Voucher.status == "POSTED",
+            ChartOfAccount.code.in_({"1101", "1102"}),
+        )
+    )
+
+
 @router.get("/trial-balance", summary="Balance de prueba por período")
 def trial_balance(
     accounting_period_id: UUID,
@@ -565,6 +599,17 @@ def cash_flow(
         })
 
     net_change = sum(sections.values(), Decimal("0.00"))
+    opening_cash_balance = Decimal(
+        db.scalar(cash_balance_query(ctx.business_id, start_date.replace(day=1) - __import__("datetime").timedelta(days=1)))
+        or 0
+    )
+    closing_cash_balance = Decimal(
+        db.scalar(cash_balance_query(ctx.business_id, end_date)) or 0
+    )
+    # The cash movement is reconciled to the posted ledger balances. If the
+    # classified sections omit a movement, expose the difference instead of
+    # silently claiming that the cash-flow statement balances.
+    reconciliation_difference = closing_cash_balance - opening_cash_balance - net_change
     return {
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
@@ -573,9 +618,13 @@ def cash_flow(
         "investing_cash_flow": money(sections["investing"]),
         "financing_cash_flow": money(sections["financing"]),
         "net_change_in_cash": money(net_change),
-        "method": "DIRECT_APPROXIMATION_FROM_POSTED_CASH_AND_BANK_ENTRIES",
+        "opening_cash_balance": money(opening_cash_balance),
+        "closing_cash_balance": money(closing_cash_balance),
+        "reconciliation_difference": money(reconciliation_difference),
+        "is_reconciled": reconciliation_difference == 0,
+        "method": "DIRECT_APPROXIMATION_RECONCILED_TO_POSTED_LEDGER_BALANCES",
         "movements": details,
-        "note": "Clasificación preliminar por naturaleza de las cuentas contraparte; revisa las categorías en operaciones con múltiples contrapartidas.",
+        "note": "La variación neta se contrasta con los saldos contables acumulados de caja y bancos (1101/1102). La clasificación por actividad sigue siendo una aproximación y cualquier diferencia queda expuesta en reconciliation_difference.",
     }
 
 
