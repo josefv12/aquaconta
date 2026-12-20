@@ -376,9 +376,9 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             headers=headers,
         )
         assert balance_sheet.status_code == 200, balance_sheet.text
-        print("BALANCE_SHEET_DIAGNOSTIC", balance_sheet.json())
         assert balance_sheet.json()["is_balanced"] is True, balance_sheet.json()
         assert balance_sheet.json()["accounting_equation_difference"] == "0.00"
+        assert balance_sheet.json()["current_year_result"] == income_statement.json()["net_result"]
 
         general_ledger = client.get(
             f"/api/v1/reports/general-ledger?account_code=1101&start_date={today.isoformat()}&end_date={today.isoformat()}",
