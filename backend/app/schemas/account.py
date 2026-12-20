@@ -3,6 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, model_validator
 
 AccountType = Literal["ASSET","LIABILITY","EQUITY","REVENUE","EXPENSE","PRODUCTION_COST","COST_OF_SALES"]
+CashFlowActivity = Literal["OPERATING","INVESTING","FINANCING"]
 
 class AccountCreate(BaseModel):
     code: str = Field(min_length=1, max_length=24, pattern=r"^[0-9A-Za-z.-]+$")
@@ -11,6 +12,7 @@ class AccountCreate(BaseModel):
     normal_balance: Literal["D","C"]
     parent_id: UUID | None = None
     liquidity_classification: Literal["CURRENT","NON_CURRENT"] | None = None
+    cash_flow_activity: CashFlowActivity
     is_inventory: bool = False
     is_postable: bool = True
 
@@ -32,6 +34,7 @@ class AccountOut(BaseModel):
     normal_balance: str
     parent_id: UUID | None
     liquidity_classification: str | None
+    cash_flow_activity: str
     is_inventory: bool
     is_postable: bool
     is_active: bool
@@ -40,6 +43,7 @@ class AccountOut(BaseModel):
 
 
 class AccountClassificationUpdate(BaseModel):
+    cash_flow_activity: CashFlowActivity | None = None
     liquidity_classification: Literal["CURRENT","NON_CURRENT"] | None = None
     is_inventory: bool | None = None
 
