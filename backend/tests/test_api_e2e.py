@@ -72,6 +72,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
 
         accounts_response = client.get("/api/v1/accounts", headers=headers)
         accounts = {row["code"]: row for row in accounts_response.json()}
+        revenue_classification = client.patch(
+            f"/api/v1/accounts/{accounts['4101']['id']}/classification",
+            json={"cash_flow_activity": "OPERATING"},
+            headers=headers,
+        )
+        assert revenue_classification.status_code == 200, revenue_classification.text
         periods = client.get("/api/v1/periods", headers=headers).json()
         period_id = next(p["id"] for p in periods if p["year"] == today.year and p["month"] == today.month)
 
