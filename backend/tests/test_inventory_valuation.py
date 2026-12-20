@@ -117,3 +117,13 @@ def test_missing_product_requires_review():
 
     assert result["status"] == "REQUIRES_REVIEW"
     assert "catálogo" in result["issues"][0]["reason"].lower()
+
+
+def test_moving_average_issue_cost_is_rounded_to_currency_precision():
+    result = value([
+        movement(1, 1, 3, "100.00"),
+        movement(2, 2, 1, "1.00"),
+    ])
+    issue = result["recent_movements"][0]
+    assert issue["calculated_amount"] == Decimal("33.33")
+    assert result["totals"]["on_hand_value"] == Decimal("66.67")
