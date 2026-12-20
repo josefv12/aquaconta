@@ -36,7 +36,7 @@ def list_periods(
 
 
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 class AccountingPeriodCreate(BaseModel):
     year: int = Field(ge=2000, le=2200)
