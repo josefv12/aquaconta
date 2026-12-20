@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -7,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
-from app.models.accounting import ChartOfAccount, JournalEntry, JournalEntryLine, Voucher
+from app.models.accounting import Business, ChartOfAccount, JournalEntry, JournalEntryLine, Voucher
 from app.models.financial_document import FinancialDocument, PaymentApplication
 from app.models.third_party import ThirdParty
 from app.schemas.financial_document import FinancialDocumentCreate, PaymentApplicationCreate
@@ -15,12 +16,38 @@ from app.schemas.financial_document import FinancialDocumentCreate, PaymentAppli
 router = APIRouter(prefix="/financial-documents", tags=["Cartera y obligaciones"])
 WRITE_ROLES = {"OWNER","ADMIN","ACCOUNTANT"}
 
-def _account_balance(db: Session, business_id: UUID, voucher_id: UUID, account_code: str, kind: str, for_payment: bool = False) -> Decimal:
-    debit,credit = db.execute(select(func.coalesce(func.sum(JournalEntryLine.debit),0),func.coalesce(func.sum(JournalEntryLine.credit),0)).join(JournalEntry,(JournalEntry.business_id==JournalEntryLine.business_id)&(JournalEntry.id==JournalEntryLine.journal_entry_id)).join(Voucher,(Voucher.business_id==JournalEntry.business_id)&(Voucher.id==JournalEntry.voucher_id)).join(ChartOfAccount,(ChartOfAccount.business_id==JournalEntryLine.business_id)&(ChartOfAccount.id==JournalEntryLine.account_id)).where(Voucher.business_id==business_id,Voucher.id==voucher_id,Voucher.status=="POSTED",ChartOfAccount.code==account_code)).one()
-    debit,credit = Decimal(debit or 0),Decimal(credit or 0)
+def _net_balance(debit: Decimal, credit: Decimal, kind: str, for_payment: bool = False) -> Decimal:
     if kind == "RECEIVABLE":
-        return credit-debit if for_payment else debit-credit
-    return debit-credit if for_payment else credit-debit
+        return credit - debit if for_payment else debit - credit
+    return debit - credit if for_payment else credit - debit
+
+
+def _business_today(db: Session, business_id: UUID) -> date:
+    timezone_name = db.scalar(select(Business.timezone).where(Business.id == business_id)) or "America/Bogota"
+    try:
+        business_timezone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError:
+        business_timezone = ZoneInfo("America/Bogota")
+    return datetime.now(business_timezone).date()
+
+
+def _account_balance(db: Session, business_id: UUID, voucher_id: UUID, account_code: str, kind: str, for_payment: bool = False) -> Decimal:
+    debit, credit = db.execute(
+        select(
+            func.coalesce(func.sum(JournalEntryLine.debit), 0),
+            func.coalesce(func.sum(JournalEntryLine.credit), 0),
+        )
+        .join(JournalEntry, (JournalEntry.business_id == JournalEntryLine.business_id) & (JournalEntry.id == JournalEntryLine.journal_entry_id))
+        .join(Voucher, (Voucher.business_id == JournalEntry.business_id) & (Voucher.id == JournalEntry.voucher_id))
+        .join(ChartOfAccount, (ChartOfAccount.business_id == JournalEntryLine.business_id) & (ChartOfAccount.id == JournalEntryLine.account_id))
+        .where(
+            Voucher.business_id == business_id,
+            Voucher.id == voucher_id,
+            Voucher.status == "POSTED",
+            ChartOfAccount.code == account_code,
+        )
+    ).one()
+    return _net_balance(Decimal(debit or 0), Decimal(credit or 0), kind, for_payment)
 
 def _applied_total(db: Session,business_id: UUID,document_id: UUID|None=None,voucher_id: UUID|None=None)->Decimal:
     q=select(func.coalesce(func.sum(PaymentApplication.amount),0)).where(PaymentApplication.business_id==business_id)
@@ -37,7 +64,7 @@ def _document_payload(db: Session,doc: FinancialDocument,today: date)->dict:
 @router.get("",summary="Listar documentos de cartera y obligaciones")
 def list_financial_documents(kind: Literal["RECEIVABLE","PAYABLE"]=Query(default="RECEIVABLE"),ctx: AuthContext=Depends(get_auth_context),db: Session=Depends(get_db))->dict:
     docs=list(db.scalars(select(FinancialDocument).where(FinancialDocument.business_id==ctx.business_id,FinancialDocument.kind==kind).order_by(FinancialDocument.due_date,FinancialDocument.document_number).limit(500)).all())
-    items=[_document_payload(db,d,date.today()) for d in docs]
+    items=[_document_payload(db,d,_business_today(db,ctx.business_id)) for d in docs]
     return {"kind":kind,"items":items,"count":len(items),"original_total":str(sum((Decimal(x["original_amount"]) for x in items),Decimal("0.00"))),"applied_total":str(sum((Decimal(x["applied_amount"]) for x in items),Decimal("0.00"))),"outstanding_total":str(sum((Decimal(x["outstanding_amount"]) for x in items),Decimal("0.00"))),"overdue_count":sum(x["status"]=="OVERDUE" for x in items)}
 
 @router.post("",status_code=status.HTTP_201_CREATED,summary="Registrar documento por cobrar o pagar")
@@ -59,7 +86,7 @@ def create_financial_document(payload: FinancialDocumentCreate,ctx: AuthContext=
     except Exception as exc:
         db.rollback()
         raise HTTPException(status_code=409,detail="El documento ya existe o incumple una restricción de integridad.") from exc
-    return _document_payload(db,doc,date.today())
+    return _document_payload(db,doc,_business_today(db,ctx.business_id))
 
 @router.post("/{document_id}/applications",status_code=status.HTTP_201_CREATED,summary="Aplicar pago o abono a documento")
 def apply_payment(document_id: UUID,payload: PaymentApplicationCreate,ctx: AuthContext=Depends(get_auth_context),db: Session=Depends(get_db))->dict:
