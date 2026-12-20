@@ -277,6 +277,24 @@ def close_annual_period(
         account_map = {account.code: account for account in accounts}
         if "3201" not in account_map or "3301" not in account_map:
             raise HTTPException(status_code=409, detail="Se requieren las cuentas 3201 y 3301 activas e imputables.")
+        if any(account_map[code].account_type != "EQUITY" or account_map[code].normal_balance != "C" for code in ["3201", "3301"]):
+            raise HTTPException(status_code=409, detail="Las cuentas 3201 y 3301 deben ser cuentas patrimoniales de naturaleza crédito.")
+        current_result_balance = db.execute(
+            select(
+                func.coalesce(func.sum(JournalEntryLine.debit), 0),
+                func.coalesce(func.sum(JournalEntryLine.credit), 0),
+            )
+            .join(JournalEntry, and_(JournalEntry.id == JournalEntryLine.journal_entry_id, JournalEntry.business_id == ctx.business_id))
+            .join(Voucher, and_(Voucher.id == JournalEntry.voucher_id, Voucher.business_id == ctx.business_id))
+            .where(
+                JournalEntry.business_id == ctx.business_id,
+                JournalEntry.entry_date <= date(year, 12, 31),
+                JournalEntryLine.account_id == account_map["3301"].id,
+                Voucher.status == "POSTED",
+            )
+        ).one()
+        if Decimal(current_result_balance[0]) != Decimal(current_result_balance[1]):
+            raise HTTPException(status_code=409, detail="La cuenta 3301 tiene un saldo previo; debe regularizarse antes del cierre anual.")
         result_rows = db.execute(
             select(
                 ChartOfAccount.id.label("account_id"),
