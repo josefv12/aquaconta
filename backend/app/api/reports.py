@@ -23,6 +23,11 @@ def money(value: Decimal | None) -> str:
     return str(value or Decimal("0.00"))
 
 
+def profit_loss_amount(account_type: str, debit: Decimal, credit: Decimal) -> Decimal:
+    """Return P&L sign by economic class, including contra accounts."""
+    return credit - debit if account_type == "REVENUE" else debit - credit
+
+
 def posted_lines_query(business_id: UUID):
     return (
         select(
@@ -317,7 +322,7 @@ def income_statement(
         if account_type not in totals:
             continue
         debit, credit = Decimal(row.debit), Decimal(row.credit)
-        amount = credit - debit if row.normal_balance == "C" else debit - credit
+        amount = profit_loss_amount(account_type, debit, credit)
         totals[account_type] += amount
         key = str(row.account_id)
         if key not in accounts:
