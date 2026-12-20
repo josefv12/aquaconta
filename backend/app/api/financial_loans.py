@@ -1,4 +1,5 @@
 from calendar import monthrange
+import logging
 from datetime import date
 from decimal import Decimal,ROUND_HALF_UP
 from typing import Literal
@@ -11,6 +12,7 @@ from app.api.deps import AuthContext,get_auth_context
 from app.db.session import get_db
 
 router=APIRouter(prefix="/financial-loans",tags=["Deuda y financiación"])
+logger=logging.getLogger(__name__)
 WRITE_ROLES={"OWNER","ADMIN","ACCOUNTANT"}
 CENT=Decimal("0.01")
 
@@ -125,6 +127,7 @@ def create_loan(payload:LoanCreate,ctx:AuthContext=Depends(get_auth_context),db:
    {"business_id":str(ctx.business_id),"loan":str(loan_id),**row})
   db.commit()
  except Exception as exc:
+  logger.exception("No fue posible registrar la obligación financiera", extra={"business_id":str(ctx.business_id)})
   db.rollback();raise HTTPException(status_code=409,detail="No fue posible registrar la obligación; verifica si el comprobante ya respalda otro préstamo.") from exc
  return {"id":str(loan_id),"monthly_payment":str(payment),"installments_created":len(schedule),"message":"Obligación registrada y tabla de amortización generada."}
 
