@@ -168,9 +168,10 @@ def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], referenc
             cycle_id = ref_id
         elif ref_type and ref_id is not None:
             cycle_id = reference_cycle_by_key.get(f"{ref_type}:{ref_id}")
+    # Preserve the source lot reference even when the lot is absent from the
+    # latest complete lot snapshot. Clearing it would misclassify a direct-lot
+    # expense as a tank/general expense and allow it to be allocated again.
     source_cycle_id = str(cycle_id) if cycle_id is not None else None
-    if source_cycle_id and source_cycle_id not in cycle_by_id:
-        source_cycle_id = None
     tank_id = row.get("estanque_id")
     event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
     quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
