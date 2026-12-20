@@ -1204,6 +1204,68 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             lock_connection.close()
 
 
+@router.get("/cycles/comparison", summary="Comparar costos y resultados contables entre ciclos")
+def biofloc_cycles_comparison(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    rows = db.execute(text("""
+        SELECT c.id, c.source_cycle_id, c.cycle_code, c.status, c.stocking_date, c.closing_date,
+               s.direct_cost AS biofloc_direct_cost, s.harvested_kg, s.sold_kg,
+               s.cost_per_kg AS biofloc_cost_per_kg, s.synced_at AS cost_snapshot_at,
+               COALESCE(a.accounting_cost,0) AS accounting_posted_cost,
+               COALESCE(a.accounting_revenue,0) AS accounting_posted_revenue,
+               COALESCE(a.cost_of_sales,0) AS accounting_cost_of_sales
+        FROM production_cycles_mirror c
+        LEFT JOIN biofloc_cycle_cost_snapshots s
+          ON s.business_id=c.business_id AND s.source_cycle_id=c.source_cycle_id
+        LEFT JOIN LATERAL (
+            SELECT
+              SUM(CASE WHEN coa.account_type IN ('EXPENSE','PRODUCTION_COST','COST_OF_SALES')
+                       THEN jl.debit-jl.credit ELSE 0 END) AS accounting_cost,
+              SUM(CASE WHEN coa.account_type='REVENUE'
+                       THEN jl.credit-jl.debit ELSE 0 END) AS accounting_revenue,
+              SUM(CASE WHEN coa.account_type='COST_OF_SALES'
+                       THEN jl.debit-jl.credit ELSE 0 END) AS cost_of_sales
+            FROM journal_entry_lines jl
+            JOIN journal_entries je ON je.business_id=jl.business_id AND je.id=jl.journal_entry_id
+            JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
+            JOIN chart_of_accounts coa ON coa.business_id=jl.business_id AND coa.id=jl.account_id
+            WHERE jl.business_id=c.business_id AND jl.production_cycle_id=c.id
+              AND v.status IN ('POSTED','REVERSED')
+        ) a ON TRUE
+        WHERE c.business_id=:business_id
+        ORDER BY c.stocking_date DESC NULLS LAST, c.cycle_code
+    """), {"business_id": str(ctx.business_id)}).mappings().all()
+    comparison = []
+    for row in rows:
+        cost = Decimal(str(row["accounting_posted_cost"] or 0))
+        revenue = Decimal(str(row["accounting_posted_revenue"] or 0))
+        gross_profit = revenue - Decimal(str(row["accounting_cost_of_sales"] or 0))
+        net_result = revenue - cost
+        sold = Decimal(str(row["sold_kg"] or 0))
+        comparison.append({
+            "id": str(row["id"]),
+            "source_cycle_id": row["source_cycle_id"],
+            "cycle_code": row["cycle_code"],
+            "status": row["status"],
+            "stocking_date": row["stocking_date"].isoformat() if row["stocking_date"] else None,
+            "closing_date": row["closing_date"].isoformat() if row["closing_date"] else None,
+            "biofloc_direct_cost": row["biofloc_direct_cost"],
+            "harvested_kg": row["harvested_kg"],
+            "sold_kg": row["sold_kg"],
+            "biofloc_cost_per_kg": row["biofloc_cost_per_kg"],
+            "accounting_posted_cost": cost,
+            "accounting_posted_revenue": revenue,
+            "accounting_gross_profit": gross_profit,
+            "accounting_net_result": net_result,
+            "accounting_net_margin_percent": (net_result / revenue * Decimal("100")).quantize(Decimal("0.01")) if revenue else None,
+            "accounting_cost_per_kg_sold": (cost / sold).quantize(Decimal("0.01")) if sold > 0 else None,
+            "cost_snapshot_at": row["cost_snapshot_at"].isoformat() if row["cost_snapshot_at"] else None,
+        })
+    return {
+        "cycles": comparison,
+        "note": "Los costos directos espejo de Biofloc y los costos/ingresos contables se muestran por separado. No se suman entre sí para evitar doble contabilización. Los márgenes se calculan únicamente con movimientos contables vinculados al ciclo.",
+    }
+
+
 @router.get("/cycles/{source_cycle_id}/financial", summary="Perspectivas financieras acumulada, mensual y proyectada de un ciclo")
 def biofloc_cycle_financial(
     source_cycle_id: str,
