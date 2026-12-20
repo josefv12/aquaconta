@@ -889,7 +889,7 @@ def biofloc_inventory_kardex(
         ), balances AS (
             SELECT *, SUM(signed_quantity) OVER (PARTITION BY product_id ORDER BY event_date, source_id::bigint
                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_quantity,
-                   SUM(signed_value) OVER (PARTITION BY product_id ORDER BY event_date, source_id
+                   SUM(signed_value) OVER (PARTITION BY product_id ORDER BY event_date, source_id::bigint
                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_value
             FROM movements
         )
