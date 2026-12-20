@@ -59,6 +59,11 @@ def _login() -> str:
         raise HTTPException(status_code=502, detail="Biofloc no devolvió un token de acceso válido.")
     return token
 
+def _count_source_records(entities: dict[str, list[dict]]) -> int:
+    """Count each fetched source row once; cost snapshots are separate writes."""
+    return sum(len(rows) for rows in entities.values())
+
+
 def _validate_source_rows(rows: object, entity: str) -> list[dict]:
     """Fail closed unless an endpoint returned a complete, well-formed list."""
     if not isinstance(rows, list):
@@ -1066,6 +1071,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             "ventas": _request_json("/api/v1/ventas/", token=token),
         }
         entities = {name: _validate_source_rows(rows, name) for name, rows in entities.items()}
+        read_count = _count_source_records(entities)
 
         # Fetch every cycle cost snapshot before the mirror-write transaction.
         # A failed or malformed cost response aborts the complete sync instead
@@ -1150,7 +1156,6 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 """), {"business_id":str(ctx.business_id),"entity":entity,"source_id":source_id,"run_id":str(run_id),
                     "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
                     "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
-                read_count += 1
                 write_count += 1
 
         # Complete source lists allow safe tombstoning; never delete history or allocations.
