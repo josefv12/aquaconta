@@ -121,7 +121,7 @@ def mark_missing_source_records(db: Session, business_id, run_id, entities, seen
           AND NOT EXISTS (
             SELECT 1 FROM biofloc_source_records r
             WHERE r.business_id=c.business_id AND r.source_entity='lotes'
-              AND r.source_cycle_id=c.source_cycle_id
+              AND r.source_id=c.source_cycle_id
               AND r.last_seen_sync_run_id=:run_id
           )
     """), {"business_id":str(business_id),"run_id":str(run_id)})
