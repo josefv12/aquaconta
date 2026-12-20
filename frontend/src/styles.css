@@ -69,3 +69,5 @@
 .voucher-attach:has(input:disabled){opacity:.55;cursor:wait}
 .voucher-document{display:flex;align-items:center;gap:5px;margin-top:6px;color:#728177;font-size:9px;white-space:normal;max-width:260px}
 .voucher-document span{overflow-wrap:anywhere}
+
+.dashboard-period-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 8px}.dashboard-period-summary>div{display:flex;flex-direction:column;gap:7px;padding:13px;border:1px solid #e7eee8;border-radius:8px;background:#fbfdfb}.dashboard-period-summary span{font-size:10px;color:#829087}.dashboard-period-summary b{font:700 15px Manrope,sans-serif;color:#34513d;font-variant-numeric:tabular-nums}@media(max-width:650px){.dashboard-period-summary{grid-template-columns:1fr}.dashboard-period-summary>div{flex-direction:row;align-items:center;justify-content:space-between}}
