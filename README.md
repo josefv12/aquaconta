@@ -70,7 +70,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- Desplegar el HEAD aprobado de la rama de trabajo en el entorno E2E aislado y verificar health check, web y flujos básicos. El último deploy de ese entorno aún corresponde a un commit anterior.
+- E2E API y Web ya están LIVE en Render en el commit documental `a216aef` (mismo código funcional `42548e3`); el health check `/api/v1/health` respondió HTTP 200 después del despliegue. Falta la revisión visual autenticada de la pantalla de ciclos y sus datos.
 - Ejecutar una sincronización normal desde AquaConta después de desplegar el código actualizado. No requiere cambiar credenciales: sirve para inicializar los marcadores de tombstones incorporados después de la última sincronización exitosa y comprobar el estado actual del origen.
 - Completar validación autenticada de los módulos de cartera, cuentas por pagar, préstamos, conciliación y cierre con datos de prueba aislados o movimientos reales autorizados. La base actual no contiene terceros, documentos de cartera, préstamos, conciliaciones ni presupuestos.
 - Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
