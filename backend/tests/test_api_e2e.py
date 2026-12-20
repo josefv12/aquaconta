@@ -117,6 +117,22 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         }, headers=headers)
         assert customer.status_code == 201, customer.text
         customer_id = customer.json()["id"]
+        customer_update = client.patch(
+            f"/api/v1/third-parties/{customer_id}",
+            json={"display_name": "Cliente E2E Actualizado", "email": "cliente@example.test"},
+            headers=headers,
+        )
+        assert customer_update.status_code == 200, customer_update.text
+        assert customer_update.json()["display_name"] == "Cliente E2E Actualizado"
+        customer_deactivate = client.patch(f"/api/v1/third-parties/{customer_id}/deactivate", headers=headers)
+        assert customer_deactivate.status_code == 200, customer_deactivate.text
+        customer_reactivate = client.patch(
+            f"/api/v1/third-parties/{customer_id}",
+            json={"is_active": True},
+            headers=headers,
+        )
+        assert customer_reactivate.status_code == 200, customer_reactivate.text
+        assert customer_reactivate.json()["is_active"] is True
         invoice = _posted_voucher(
             client, headers, period_id, today, accounts,
             [("1201", "500.00", "0", "Cuenta por cobrar"), ("4101", "0", "500.00", "Venta")],
