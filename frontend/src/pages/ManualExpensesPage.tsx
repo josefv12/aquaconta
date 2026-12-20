@@ -15,7 +15,7 @@ const monthName = (month: number) => ['enero','febrero','marzo','abril','mayo','
 const blankLine = (): ExpenseLine => ({ account_id: '', production_cycle_id: '', amount: '', memo: '' })
 const toCents = (value: string) => {
   const normalized = value.trim()
-  if (!/^\\d+(\\.\\d{1,2})?$/.test(normalized)) return 0
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return 0
   const [whole, fraction = ''] = normalized.split('.')
   return Number(whole) * 100 + Number((fraction + '00').slice(0, 2))
 }
