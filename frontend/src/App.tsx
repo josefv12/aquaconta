@@ -333,6 +333,11 @@ function CycleFinancialOverview({token}:{token:string}) {
             <div><span>Insumos Biofloc</span><b>{money.format(Number(view.accumulated.cost_components.biofloc_inputs))}</b></div>
             <div><span>Otros costos directos</span><b>{money.format(Number(view.accumulated.cost_components.other_direct))}</b></div>
             <div><span>Costos de estanque sin asignar</span><b>{money.format(Number(view.accumulated.cost_components.tank_unallocated))}</b></div>
+            <div><span>Costo de ventas contabilizado</span><b>{money.format(Number(view.accumulated.accounting_cost_of_sales))}</b></div>
+            <div><span>Costos de producción contabilizados</span><b>{money.format(Number(view.accumulated.accounting_production_cost))}</b></div>
+            <div><span>Gastos operativos contabilizados</span><b>{money.format(Number(view.accumulated.accounting_operating_expenses))}</b></div>
+            <div><span>Utilidad bruta contable</span><b>{money.format(Number(view.accumulated.accounting_gross_profit))}</b></div>
+            <div><span>Margen bruto contable</span><b>{view.accumulated.accounting_gross_margin_percent===null?'No calculable':view.accumulated.accounting_gross_margin_percent.toLocaleString('es-CO')+'%'}</b></div>
           </div>
           <p className="cash-note">Cosechado: {view.accumulated.harvested_kg===null?'Sin dato':Number(view.accumulated.harvested_kg).toLocaleString('es-CO')+' kg'} · Vendido: {view.accumulated.sold_kg===null?'Sin dato':Number(view.accumulated.sold_kg).toLocaleString('es-CO')+' kg'} · Costo/kg Biofloc: {view.accumulated.cost_per_kg===null?'No calculable':money.format(Number(view.accumulated.cost_per_kg))} · Costo contable/kg vendido: {view.accumulated.accounting_cost_per_kg_sold===null?'No calculable':money.format(Number(view.accumulated.accounting_cost_per_kg_sold))} · Ingreso de equilibrio contable: {money.format(Number(view.accumulated.break_even_revenue))}</p>
         </section>
