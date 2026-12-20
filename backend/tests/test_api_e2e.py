@@ -12,6 +12,11 @@ from app.main import app
 from app.api import integrations_biofloc
 
 
+def _scalar(sql):
+    with engine.connect() as connection:
+        return connection.execute(text(sql)).scalar_one()
+
+
 def _today():
     return datetime.now(ZoneInfo("America/Bogota")).date()
 
@@ -300,29 +305,23 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             return source_lists.get(path, [])
 
         monkeypatch.setattr(integrations_biofloc, "_request_json", fake_source_request)
-        voucher_count_before = engine.connect().execute(
-            text("SELECT COUNT(*) FROM accounting_vouchers")
-        ).scalar_one()
+        voucher_count_before = _scalar("SELECT COUNT(*) FROM accounting_vouchers")
         first_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
         assert first_sync.status_code == 200, first_sync.text
         assert first_sync.json()["status"] == "SUCCEEDED"
-        first_count = engine.connect().execute(
-            text("SELECT COUNT(*) FROM biofloc_source_records")
-        ).scalar_one()
+        first_count = _scalar("SELECT COUNT(*) FROM biofloc_source_records")
         assert first_count == 3
-        assert engine.connect().execute(
-            text("SELECT COUNT(*) FROM biofloc_cycle_cost_snapshots")
-        ).scalar_one() == 1
+        assert _scalar("SELECT COUNT(*) FROM biofloc_cycle_cost_snapshots") == 1
 
         # A complete second snapshot that omits a previously known source row
         # marks it missing without deleting its historical mirror.
         source_lists["/api/v1/gastos/"] = []
         second_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
         assert second_sync.status_code == 200, second_sync.text
-        missing = engine.connect().execute(text("""
+        missing = _scalar("""
             SELECT source_missing_since FROM biofloc_source_records
             WHERE source_entity='gastos' AND source_id='701'
-        """)).scalar_one()
+        """)
         assert missing is not None
         assert engine.connect().execute(
             text("SELECT COUNT(*) FROM biofloc_source_records")
