@@ -14,3 +14,19 @@ def test_interest_schedule_reduces_principal_and_has_final_installment():
     assert rows[-1]["principal_due"]>0
     assert rows[-1]["due_date"]==date(2027,12,31)
     assert sum((r["principal_due"] for r in rows),Decimal("0.00"))==Decimal("12000.00")
+
+from types import SimpleNamespace
+from app.api.voucher_reversals import _reversal_lines
+
+def test_reversal_swaps_debits_and_credits_without_changing_accounts():
+    original=[
+        SimpleNamespace(account_id="cash",production_cycle_id=None,memo="Entrada",debit=Decimal("0.00"),credit=Decimal("50.00")),
+        SimpleNamespace(account_id="income",production_cycle_id="cycle-1",memo="Venta",debit=Decimal("50.00"),credit=Decimal("0.00")),
+    ]
+    reversed_lines=_reversal_lines(original)
+    assert reversed_lines[0]["account_id"]=="cash"
+    assert reversed_lines[0]["debit"]==Decimal("50.00")
+    assert reversed_lines[0]["credit"]==Decimal("0.00")
+    assert reversed_lines[1]["account_id"]=="income"
+    assert reversed_lines[1]["debit"]==Decimal("0.00")
+    assert reversed_lines[1]["credit"]==Decimal("50.00")
