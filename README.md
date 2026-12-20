@@ -35,7 +35,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
 ## Migraciones Neon
-Migraciones 001–015:
+Migraciones 001–017:
 1. Núcleo contable.
 2. Integridad contable.
 3. Autenticación.
@@ -51,12 +51,14 @@ Migraciones 001–015:
 13. Presupuestos financieros.
 14. Obligaciones financieras, amortización y aplicaciones de pagos.
 15. Referencias explícitas y únicas para reversos contables.
+16. Restricción única para impedir reutilizar comprobantes de egreso en aplicaciones de cuotas de préstamos.
+17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación registrada en este estado: 86 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
+- Última verificación CI del commit `6657071`: backend y frontend aprobados; compilación backend, suite de pruebas, auditoría npm y build TypeScript/Vite completados correctamente.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
