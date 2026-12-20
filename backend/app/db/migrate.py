@@ -4,7 +4,7 @@ import os, re, sys
 import psycopg
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
-PATTERN = re.compile(r"^(\d{3})_[a-z0-9_]+\.sql$")
+PATTERN = re.compile(r"^(\d{3}[a-z]?)_[a-z0-9_]+\.sql$")
 
 def main() -> int:
     url = os.environ.get("DATABASE_URL")
