@@ -71,7 +71,7 @@ def create_reconciliation(payload:ReconciliationCreate,ctx:AuthContext=Depends(g
  _require_write(ctx)
  account=db.execute(text("""SELECT id,code,name FROM chart_of_accounts
  WHERE id=:account_id AND business_id=:business_id AND account_type='ASSET'
- AND code IN ('1101','1102') AND is_active=TRUE AND is_postable=TRUE"""),
+ AND code IN ('1101','1102') AND is_active=TRUE AND is_postable=TRUE FOR UPDATE"""),
  {"account_id":str(payload.account_id),"business_id":str(ctx.business_id)}).mappings().first()
  if not account: raise HTTPException(status_code=422,detail="Selecciona una cuenta activa de caja o bancos (1101/1102).")
  overlap=db.execute(text("""SELECT id FROM bank_reconciliations WHERE business_id=:business_id AND account_id=:account_id
