@@ -70,7 +70,7 @@ def posted_lines_query(business_id: UUID):
         )
         .where(
             ChartOfAccount.business_id == business_id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
     )
 
@@ -108,7 +108,7 @@ def cash_balance_query(business_id: UUID, as_of_date: date):
         .where(
             JournalEntry.business_id == business_id,
             JournalEntry.entry_date <= as_of_date,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
             ChartOfAccount.code.in_({"1101", "1102"}),
         )
     )
@@ -141,7 +141,7 @@ def trial_balance(
         .where(
             JournalEntry.business_id == ctx.business_id,
             JournalEntry.accounting_period_id == period.id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
     ).subquery()
 
@@ -275,7 +275,7 @@ def general_ledger(
         .where(
             JournalEntry.business_id == ctx.business_id,
             JournalEntryLine.account_id == account.id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
     )
 
@@ -523,7 +523,7 @@ def cash_flow(
             JournalEntry.business_id == ctx.business_id,
             JournalEntry.entry_date >= start_date,
             JournalEntry.entry_date <= end_date,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
             ChartOfAccount.is_active.is_(True),
         )
         .order_by(JournalEntry.entry_date, Voucher.voucher_number, ChartOfAccount.code)
