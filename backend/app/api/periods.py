@@ -81,6 +81,96 @@ def create_period(
         "message": "Período contable creado correctamente.",
     }
 
+
+@router.get("/annual-close-readiness/{year}", summary="Validar requisitos previos del cierre anual")
+def annual_close_readiness(
+    year: int,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: Session = Depends(get_db),
+) -> dict:
+    if year < 2000 or year > 2200:
+        raise HTTPException(status_code=422, detail="El año debe estar entre 2000 y 2200.")
+    periods = db.scalars(
+        select(AccountingPeriod)
+        .where(AccountingPeriod.business_id == ctx.business_id, AccountingPeriod.period_year == year)
+        .order_by(AccountingPeriod.period_month)
+    ).all()
+    by_month = {period.period_month: period for period in periods}
+    missing_months = [month for month in range(1, 13) if month not in by_month]
+    non_closed_months = [month for month, period in by_month.items() if period.status != "CLOSED"]
+    draft_count = db.scalar(
+        select(func.count(Voucher.id))
+        .join(JournalEntry, and_(JournalEntry.voucher_id == Voucher.id, JournalEntry.business_id == Voucher.business_id))
+        .join(AccountingPeriod, and_(AccountingPeriod.id == JournalEntry.accounting_period_id, AccountingPeriod.business_id == JournalEntry.business_id))
+        .where(Voucher.business_id == ctx.business_id, AccountingPeriod.period_year == year, Voucher.status == "DRAFT")
+    ) or 0
+    accounts = db.execute(
+        select(ChartOfAccount.code, ChartOfAccount.name, ChartOfAccount.is_active, ChartOfAccount.is_postable)
+        .where(ChartOfAccount.business_id == ctx.business_id, ChartOfAccount.code.in_(["3201", "3301"]))
+    ).all()
+    account_map = {row.code: row for row in accounts}
+    missing_accounts = [code for code in ["3201", "3301"] if code not in account_map or not account_map[code].is_active or not account_map[code].is_postable]
+    existing_close = db.scalar(
+        select(func.count(Voucher.id)).where(
+            Voucher.business_id == ctx.business_id,
+            Voucher.voucher_type == "CLOSING",
+            Voucher.external_reference == f"CIERRE-ANUAL-{year}",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
+        )
+    ) or 0
+    result_rows = db.execute(
+        select(
+            ChartOfAccount.account_type,
+            func.coalesce(func.sum(JournalEntryLine.debit), 0).label("debit_total"),
+            func.coalesce(func.sum(JournalEntryLine.credit), 0).label("credit_total"),
+        )
+        .join(JournalEntryLine, and_(JournalEntryLine.account_id == ChartOfAccount.id, JournalEntryLine.business_id == ctx.business_id))
+        .join(JournalEntry, and_(JournalEntry.id == JournalEntryLine.journal_entry_id, JournalEntry.business_id == ctx.business_id))
+        .join(Voucher, and_(Voucher.id == JournalEntry.voucher_id, Voucher.business_id == ctx.business_id))
+        .where(
+            ChartOfAccount.business_id == ctx.business_id,
+            JournalEntry.entry_date >= date(year, 1, 1),
+            JournalEntry.entry_date <= date(year, 12, 31),
+            Voucher.status == "POSTED",
+            ChartOfAccount.account_type.in_(["REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"]),
+        )
+        .group_by(ChartOfAccount.account_type)
+    ).all()
+    annual_result = Decimal("0.00")
+    for row in result_rows:
+        debit, credit = Decimal(row.debit_total), Decimal(row.credit_total)
+        annual_result += credit - debit if row.account_type == "REVENUE" else debit - credit
+    blockers = []
+    if missing_months:
+        blockers.append("Faltan períodos mensuales: " + ", ".join(str(month) for month in missing_months) + ".")
+    if non_closed_months:
+        blockers.append("Hay períodos que no están cerrados: " + ", ".join(str(month) for month in sorted(non_closed_months)) + ".")
+    if draft_count:
+        blockers.append(f"Existen {draft_count} comprobantes en borrador.")
+    if missing_accounts:
+        blockers.append("Faltan cuentas patrimoniales activas e imputables: " + ", ".join(missing_accounts) + ".")
+    if existing_close:
+        blockers.append("Ya existe un comprobante de cierre anual para este ejercicio.")
+    if date.today() <= date(year, 12, 31):
+        blockers.append("El ejercicio todavía no ha terminado.")
+    return {
+        "year": year,
+        "ready": not blockers,
+        "periods_found": len(periods),
+        "missing_months": missing_months,
+        "non_closed_months": sorted(non_closed_months),
+        "draft_vouchers": draft_count,
+        "annual_result_before_close": str(annual_result.quantize(Decimal("0.01"))),
+        "required_equity_accounts": {
+            code: {"name": row.name, "active": row.is_active, "postable": row.is_postable}
+            for code, row in account_map.items()
+        },
+        "existing_closing_voucher": bool(existing_close),
+        "blockers": blockers,
+        "note": "Esta validación es de solo lectura. No genera comprobantes ni cierra períodos.",
+    }
+
+
 @router.post("/{period_id}/close", summary="Cerrar período contable")
 def close_period(
     period_id: UUID,
