@@ -41,8 +41,9 @@ def _request_json(path: str, token: str | None = None, body: dict | None = None)
         with urllib.request.urlopen(request, timeout=settings.biofloc_timeout_seconds) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise HTTPException(status_code=502, detail=f"Biofloc respondió HTTP {exc.code}: {detail}") from exc
+        # Do not persist or echo upstream response bodies: they may contain
+        # operational data or implementation details from the source system.
+        raise HTTPException(status_code=502, detail=f"Biofloc respondió HTTP {exc.code}.") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=502, detail=f"No fue posible consultar Biofloc: {type(exc).__name__}") from exc
 
@@ -57,6 +58,26 @@ def _login() -> str:
     if not token:
         raise HTTPException(status_code=502, detail="Biofloc no devolvió un token de acceso válido.")
     return token
+
+def _validate_source_rows(rows: object, entity: str) -> list[dict]:
+    """Fail closed unless an endpoint returned a complete, well-formed list."""
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=502, detail=f"El recurso {entity} no devolvió una lista.")
+    seen: set[str] = set()
+    validated: list[dict] = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=502, detail=f"El recurso {entity} contiene un registro inválido en la posición {index}.")
+        source_id = row.get("id") if row.get("id") is not None else row.get("producto_id")
+        if source_id is None:
+            raise HTTPException(status_code=502, detail=f"El recurso {entity} contiene un registro sin identificador.")
+        key = str(source_id)
+        if key in seen:
+            raise HTTPException(status_code=502, detail=f"El recurso {entity} contiene identificadores duplicados.")
+        seen.add(key)
+        validated.append(row)
+    return validated
+
 
 
 def _as_date(value):
@@ -996,9 +1017,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
     write_count = 0
     try:
         token = _login()
-        lots = _request_json("/api/v1/lotes/", token=token)
-        if not isinstance(lots, list):
-            raise HTTPException(status_code=502, detail="El listado de lotes de Biofloc no tiene el formato esperado.")
+        lots = _validate_source_rows(_request_json("/api/v1/lotes/", token=token), "lotes")
 
         cycle_by_id: dict[str, str] = {}
         for lot in lots:
@@ -1008,12 +1027,12 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
 
         conditioning_rows = []
         for lot in lots:
-            conditioning_rows.extend(_request_json(
-                f"/api/v1/acondicionamientos-biofloc-estanque/lote/{lot['id']}", token=token
-            ) or [])
-        product_stock = _request_json("/api/v1/productos/stock", token=token)
-        if not isinstance(product_stock, list):
-            raise HTTPException(status_code=502, detail="El catálogo de unidades de Biofloc no tiene el formato esperado.")
+            rows = _validate_source_rows(
+                _request_json(f"/api/v1/acondicionamientos-biofloc-estanque/lote/{lot['id']}", token=token),
+                "acondicionamientos_biofloc",
+            )
+            conditioning_rows.extend(rows)
+        product_stock = _validate_source_rows(_request_json("/api/v1/productos/stock", token=token), "productos")
         product_units = {str(product["producto_id"]): str(product.get("unidad_comercial") or product.get("unidad"))
                          for product in product_stock if product.get("producto_id") is not None and (product.get("unidad_comercial") or product.get("unidad"))}
         entities = {
@@ -1031,6 +1050,18 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             "cosechas": _request_json("/api/v1/cosechas/", token=token),
             "ventas": _request_json("/api/v1/ventas/", token=token),
         }
+        entities = {name: _validate_source_rows(rows, name) for name, rows in entities.items()}
+
+        # Fetch every cycle cost snapshot before the mirror-write transaction.
+        # A failed or malformed cost response aborts the complete sync instead
+        # of silently publishing a SUCCEEDED run with stale/missing cost data.
+        cost_snapshots: dict[str, dict] = {}
+        for lot in lots:
+            source_id = str(lot["id"])
+            cost = _request_json(f"/api/v1/lotes/{source_id}/costos", token=token)
+            if not isinstance(cost, dict):
+                raise HTTPException(status_code=502, detail=f"El resumen de costos del lote {source_id} no tiene el formato esperado.")
+            cost_snapshots[source_id] = cost
         # All remote reads are complete before opening the write transaction.
         # The session advisory lock remains held across commits, while this keeps
         # external HTTP latency out of PostgreSQL's transaction lifetime.
@@ -1086,11 +1117,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 if source_row.get("id") is not None and source_row.get("lote_id") is not None:
                     reference_cycle_by_key[f"{ref_type}:{source_row['id']}"] = str(source_row["lote_id"])
         for entity, rows in entities.items():
-            if not isinstance(rows, list):
-                raise HTTPException(status_code=502, detail=f"El recurso {entity} no devolvió una lista.")
             for row in rows:
-                if not isinstance(row, dict):
-                    continue
                 vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key, product_units)
                 if vals is None:
                     continue
@@ -1117,9 +1144,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
 
         for lot in lots:
             source_id = str(lot["id"])
-            cost = _request_json(f"/api/v1/lotes/{source_id}/costos", token=token)
-            if not isinstance(cost, dict):
-                continue
+            cost = cost_snapshots[source_id]
             db.execute(text("""
                 INSERT INTO biofloc_cycle_cost_snapshots
                 (business_id,source_cycle_id,cycle_code,direct_cost,fingerling_cost,feed_cost,biofloc_input_cost,
