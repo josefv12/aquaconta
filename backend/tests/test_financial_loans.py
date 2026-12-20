@@ -1,6 +1,6 @@
 from datetime import date
 from decimal import Decimal
-from app.api.financial_loans import amortization_schedule
+from app.api.financial_loans import amortization_schedule, current_principal_portion
 
 def test_zero_interest_schedule_reconciles_to_principal():
     payment,rows=amortization_schedule(Decimal("1200.00"),Decimal("0.0000"),12,date(2027,1,15))
@@ -34,3 +34,27 @@ def test_reversal_swaps_debits_and_credits_without_changing_accounts():
 def test_annual_effective_rate_is_converted_to_effective_monthly_rate():
     _,rows=amortization_schedule(Decimal("12000.00"),Decimal("12.0000"),12,date(2027,1,1))
     assert rows[0]["interest_due"]==Decimal("113.87")
+
+
+def test_current_principal_portion_includes_overdue_and_next_twelve_months_only():
+    rows = [
+        {"due_date": date(2026, 11, 15), "principal_due": Decimal("100.00"), "principal_paid": Decimal("40.00")},
+        {"due_date": date(2027, 12, 20), "principal_due": Decimal("200.00"), "principal_paid": Decimal("50.00")},
+        {"due_date": date(2028, 1, 1), "principal_due": Decimal("300.00"), "principal_paid": Decimal("0.00")},
+    ]
+    assert current_principal_portion(rows, date(2026, 12, 20)) == Decimal("210.00")
+
+
+def test_current_principal_portion_handles_leap_day_cutoff():
+    rows = [
+        {"due_date": date(2025, 2, 28), "principal_due": Decimal("75.00"), "principal_paid": Decimal("0.00")},
+        {"due_date": date(2025, 3, 1), "principal_due": Decimal("90.00"), "principal_paid": Decimal("0.00")},
+    ]
+    assert current_principal_portion(rows, date(2024, 2, 29)) == Decimal("75.00")
+
+
+def test_current_principal_portion_never_returns_negative_pending_principal():
+    rows = [
+        {"due_date": date(2027, 1, 1), "principal_due": Decimal("100.00"), "principal_paid": Decimal("125.00")},
+    ]
+    assert current_principal_portion(rows, date(2026, 12, 20)) == Decimal("0.00")
