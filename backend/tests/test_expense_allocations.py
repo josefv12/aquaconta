@@ -61,3 +61,19 @@ def test_biofloc_write_guard_accepts_finance_roles(role):
     from app.api.integrations_biofloc import _require_write
     ctx = AuthContext(user_id=uuid4(), business_id=uuid4(), role=role, email="user@example.test")
     _require_write(ctx)
+
+
+def test_tank_expense_can_only_be_allocated_to_cycle_in_same_tank():
+    from app.api.integrations_biofloc import _validate_tank_allocation
+    _validate_tank_allocation("12", "12")
+
+
+def test_tank_expense_rejects_cycle_in_different_tank():
+    from app.api.integrations_biofloc import _validate_tank_allocation
+    with pytest.raises(ValueError, match="mismo estanque"):
+        _validate_tank_allocation("12", "13")
+
+
+def test_general_expense_can_be_allocated_without_tank_restriction():
+    from app.api.integrations_biofloc import _validate_tank_allocation
+    _validate_tank_allocation(None, "13")
