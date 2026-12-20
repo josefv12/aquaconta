@@ -424,6 +424,21 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             "fecha": today.isoformat(), "valor": "150.00",
             "descripcion": "Alimento de prueba",
         }
+        tank_expense = {
+            "id": 702, "lote_id": None, "estanque_id": 12,
+            "fecha": today.isoformat(), "valor": "100.00",
+            "descripcion": "Mantenimiento del estanque 12",
+        }
+        general_expense = {
+            "id": 703, "lote_id": None, "estanque_id": None,
+            "fecha": today.isoformat(), "valor": "200.00",
+            "descripcion": "Gasto general de la granja",
+        }
+        other_tank_expense = {
+            "id": 704, "lote_id": None, "estanque_id": 13,
+            "fecha": today.isoformat(), "valor": "80.00",
+            "descripcion": "Mantenimiento del estanque 13",
+        }
         source_lists = {
             "/api/v1/biometrias/": [],
             "/api/v1/mortalidades/": [],
@@ -436,7 +451,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
                 "costo_total": "25.00", "producto_id": 91,
             }],
             "/api/v1/categorias-gasto/": [],
-            "/api/v1/gastos/": [expense],
+            "/api/v1/gastos/": [expense, tank_expense, general_expense, other_tank_expense],
             "/api/v1/cosechas/": [],
             "/api/v1/ventas/": [],
         }
@@ -465,8 +480,36 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert first_sync.status_code == 200, first_sync.text
         assert first_sync.json()["status"] == "SUCCEEDED"
         first_count = _scalar("SELECT COUNT(*) FROM biofloc_source_records")
-        assert first_count == 4
+        assert first_count == 7
         assert _scalar("SELECT COUNT(*) FROM biofloc_cycle_cost_snapshots") == 1
+
+        # Tank-level expenses may only be distributed to cycles from that tank.
+        synced_status = client.get("/api/v1/integrations/biofloc/status", headers=headers)
+        assert synced_status.status_code == 200, synced_status.text
+        target_cycle_id = synced_status.json()["cycles"][0]["id"]
+        synced_expenses = client.get("/api/v1/integrations/biofloc/expenses", headers=headers)
+        assert synced_expenses.status_code == 200, synced_expenses.text
+        tank_record = next(x for x in synced_expenses.json()["items"] if x["source_id"] == "702")
+        general_record = next(x for x in synced_expenses.json()["items"] if x["source_id"] == "703")
+        wrong_tank_record = next(x for x in synced_expenses.json()["items"] if x["source_id"] == "704")
+        tank_allocation = client.post(
+            f"/api/v1/integrations/biofloc/expenses/{tank_record['record_id']}/allocations",
+            json={"target_cycle_id": target_cycle_id, "amount": "40.00", "notes": "Mantenimiento del estanque 12"},
+            headers=headers,
+        )
+        assert tank_allocation.status_code == 200, tank_allocation.text
+        wrong_tank_allocation = client.post(
+            f"/api/v1/integrations/biofloc/expenses/{wrong_tank_record['record_id']}/allocations",
+            json={"target_cycle_id": target_cycle_id, "amount": "20.00"},
+            headers=headers,
+        )
+        assert wrong_tank_allocation.status_code == 409
+        general_allocation = client.post(
+            f"/api/v1/integrations/biofloc/expenses/{general_record['record_id']}/allocations",
+            json={"target_cycle_id": target_cycle_id, "amount": "100.00", "notes": "Parte del gasto general"},
+            headers=headers,
+        )
+        assert general_allocation.status_code == 200, general_allocation.text
 
         # A complete second snapshot that omits a previously known source row
         # marks it missing without deleting its historical mirror.
