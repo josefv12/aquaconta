@@ -423,6 +423,8 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert Decimal(str(financial_data["accumulated"]["biofloc_direct_cost"])) == Decimal("150.00")
         assert Decimal(str(financial_data["monthly"]["biofloc_inventory_consumption"])) == Decimal("25.00")
         assert financial_data["monthly"]["biofloc_issue_movements"] == 1
+        assert Decimal(str(financial_data["monthly"]["biofloc_source_expenses"])) == Decimal("150.00")
+        assert financial_data["monthly"]["biofloc_source_expense_movements"] == 1
         assert Decimal(str(financial_data["projected"]["active_cycle_budget_remaining"])) == Decimal("1000.00")
         assert financial_data["projected"]["complete_through_harvest"] is True
         assert Decimal(str(financial_data["projected"]["projected_total_cost_at_harvest"])) == Decimal("1000.00")
