@@ -14,12 +14,12 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Autenticación JWT y aislamiento de datos por empresa.
 - Plan de cuentas piscícola y periodos contables.
 - Comprobantes en borrador y contabilización con partida doble.
-- Libro mayor, balance de prueba, estado de resultados, balance general y flujo de efectivo.
+- Libro mayor, balance de prueba, estado de resultados, balance general y flujo de efectivo con clasificación preliminar por naturaleza de las contrapartidas; los casos con múltiples contrapartidas requieren revisión.
 - Indicadores de liquidez, endeudamiento y rentabilidad, con advertencias cuando faltan datos.
 - Caja y bancos, terceros, adjuntos de comprobantes y movimientos.
 - Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
 - Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos.
-- Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados.
+- Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados. La reclasificación contable de la porción corriente de la deuda sigue pendiente.
 - Reversión controlada de comprobantes contabilizados mediante un nuevo asiento de signo contrario y referencia explícita; se bloquea si el comprobante está vinculado a cartera, préstamos o conciliaciones.
 - Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
 - Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
@@ -65,6 +65,9 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
 - Verificar los informes contra extractos y soportes externos reales.
 - Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
+- Implementar y validar el cierre contable anual y el traslado del resultado del ejercicio a resultados acumulados.
+- Implementar la reclasificación periódica de la porción corriente de obligaciones financieras (vencimientos de los próximos 12 meses) y contrastarla con el mayor.
+- Reforzar el estado de flujo de efectivo para transacciones con múltiples contrapartidas y validar su clasificación contra soportes reales.
 - Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
 
 ## Principios
