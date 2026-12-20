@@ -15,8 +15,8 @@ class ReconciliationCreate(BaseModel):
  account_id:UUID
  period_start:date
  period_end:date
- opening_balance:Decimal
- closing_balance:Decimal
+ opening_balance:Decimal=Field(max_digits=18,decimal_places=2)
+ closing_balance:Decimal=Field(max_digits=18,decimal_places=2)
  notes:str|None=Field(default=None,max_length=1000)
  @model_validator(mode="after")
  def valid_period(self):
@@ -28,7 +28,7 @@ class StatementLineCreate(BaseModel):
  transaction_date:date
  description:str=Field(min_length=2,max_length=500)
  reference:str|None=Field(default=None,max_length=120)
- amount:Decimal
+ amount:Decimal=Field(max_digits=18,decimal_places=2)
  @model_validator(mode="after")
  def valid_amount(self):
   if not self.amount.is_finite() or self.amount==0: raise ValueError("El movimiento debe tener un importe distinto de cero.")
