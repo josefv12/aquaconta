@@ -130,7 +130,7 @@ def annual_close_readiness(
                 JournalEntry.business_id == ctx.business_id,
                 JournalEntry.entry_date <= date(year, 12, 31),
                 JournalEntryLine.account_id == account_map["3301"].id,
-                Voucher.status == "POSTED",
+                Voucher.status.in_(["POSTED", "REVERSED"]),
             )
         ).one()
         current_result_balance = Decimal(current_result_totals[1]) - Decimal(current_result_totals[0])
@@ -155,7 +155,7 @@ def annual_close_readiness(
             ChartOfAccount.business_id == ctx.business_id,
             JournalEntry.entry_date >= date(year, 1, 1),
             JournalEntry.entry_date <= date(year, 12, 31),
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
             ChartOfAccount.account_type.in_(["REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"]),
         )
         .group_by(ChartOfAccount.account_type)
@@ -308,7 +308,7 @@ def close_annual_period(
                 JournalEntry.business_id == ctx.business_id,
                 JournalEntry.entry_date <= date(year, 12, 31),
                 JournalEntryLine.account_id == account_map["3301"].id,
-                Voucher.status == "POSTED",
+                Voucher.status.in_(["POSTED", "REVERSED"]),
             )
         ).one()
         if Decimal(current_result_balance[0]) != Decimal(current_result_balance[1]):
@@ -330,7 +330,7 @@ def close_annual_period(
                 ChartOfAccount.business_id == ctx.business_id,
                 JournalEntry.entry_date >= date(year, 1, 1),
                 JournalEntry.entry_date <= date(year, 12, 31),
-                Voucher.status == "POSTED",
+                Voucher.status.in_(["POSTED", "REVERSED"]),
                 ChartOfAccount.account_type.in_(["REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"]),
             )
             .group_by(ChartOfAccount.id, ChartOfAccount.code, ChartOfAccount.name, ChartOfAccount.account_type, ChartOfAccount.normal_balance)
@@ -467,7 +467,7 @@ def close_period(
         .where(
             JournalEntry.business_id == ctx.business_id,
             JournalEntry.accounting_period_id == period.id,
-            Voucher.status == "POSTED",
+            Voucher.status.in_(["POSTED", "REVERSED"]),
         )
     ).one()
     debit_total, credit_total = totals
