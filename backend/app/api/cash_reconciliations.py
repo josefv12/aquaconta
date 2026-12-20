@@ -42,6 +42,19 @@ class MatchLineCreate(BaseModel):
 def signed_amount(debit:Decimal,credit:Decimal)->Decimal:
  return Decimal(debit or 0)-Decimal(credit or 0)
 
+def reconciliation_balances_match(
+ opening_balance:Decimal,
+ statement_movement:Decimal,
+ statement_closing:Decimal,
+ book_opening_balance:Decimal,
+ book_closing_balance:Decimal,
+)->bool:
+ return (
+  opening_balance==book_opening_balance
+  and opening_balance+statement_movement==statement_closing
+  and book_closing_balance==statement_closing
+ )
+
 def _require_write(ctx:AuthContext):
  if ctx.role not in WRITE_ROLES: raise HTTPException(status_code=403,detail="No tienes permisos para modificar conciliaciones.")
 
@@ -124,7 +137,10 @@ def get_reconciliation(reconciliation_id:UUID,ctx:AuthContext=Depends(get_auth_c
  "opening_balance_difference":str(Decimal(rec["opening_balance"])-Decimal(book_opening_balance)),
  "book_closing_balance":str(book_balance),
  "book_difference":str(Decimal(rec["closing_balance"])-Decimal(book_balance)),
- "can_complete":unmatched_statement==0 and unmatched_book==0 and Decimal(rec["opening_balance"])==Decimal(book_opening_balance) and statement_calculated==Decimal(rec["closing_balance"]) and Decimal(book_balance)==Decimal(rec["closing_balance"])},
+ "can_complete":unmatched_statement==0 and unmatched_book==0 and reconciliation_balances_match(
+  Decimal(rec["opening_balance"]),statement_sum,Decimal(rec["closing_balance"]),
+  Decimal(book_opening_balance),Decimal(book_balance)
+ )},
  "statement_lines":[{**dict(x),"id":str(x["id"]),"transaction_date":x["transaction_date"].isoformat(),
  "matched_journal_line_id":str(x["matched_journal_line_id"]) if x["matched_journal_line_id"] else None,
  "amount":str(x["amount"])} for x in statement],
