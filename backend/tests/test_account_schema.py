@@ -21,6 +21,7 @@ def test_asset_can_be_current_and_inventory():
         "account_type": "ASSET",
         "normal_balance": "D",
         "liquidity_classification": "CURRENT",
+        "cash_flow_activity": "OPERATING",
         "is_inventory": True,
     })
     assert account.liquidity_classification == "CURRENT"
@@ -34,6 +35,7 @@ def test_liability_can_be_non_current():
         "account_type": "LIABILITY",
         "normal_balance": "C",
         "liquidity_classification": "NON_CURRENT",
+        "cash_flow_activity": "FINANCING",
     })
     assert account.liquidity_classification == "NON_CURRENT"
 
@@ -47,6 +49,7 @@ def test_non_balance_sheet_accounts_reject_liquidity_classification(account_type
             "account_type": account_type,
             "normal_balance": "C" if account_type in {"EQUITY", "REVENUE"} else "D",
             "liquidity_classification": "CURRENT",
+            "cash_flow_activity": "OPERATING",
         })
 
 
@@ -58,5 +61,6 @@ def test_inventory_must_be_an_asset():
             "account_type": "LIABILITY",
             "normal_balance": "C",
             "liquidity_classification": "CURRENT",
+            "cash_flow_activity": "OPERATING",
             "is_inventory": True,
         })
