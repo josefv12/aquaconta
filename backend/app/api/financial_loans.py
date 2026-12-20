@@ -123,6 +123,49 @@ def create_loan(payload:LoanCreate,ctx:AuthContext=Depends(get_auth_context),db:
   db.rollback();raise HTTPException(status_code=409,detail="No fue posible registrar la obligación; verifica si el comprobante ya respalda otro préstamo.") from exc
  return {"id":str(loan_id),"monthly_payment":str(payment),"installments_created":len(schedule),"message":"Obligación registrada y tabla de amortización generada."}
 
+
+def _year_later(value:date)->date:
+ try:
+  return value.replace(year=value.year+1)
+ except ValueError:
+  return value.replace(year=value.year+1,day=28)
+
+def current_principal_portion(installments:list[dict],as_of_date:date)->Decimal:
+ cutoff=_year_later(as_of_date)
+ total=Decimal("0.00")
+ for row in installments:
+  due=row["due_date"]
+  if due<=cutoff:
+   pending=max(Decimal("0.00"),Decimal(row["principal_due"])-Decimal(row["principal_paid"]))
+   total+=pending
+ return total.quantize(CENT,rounding=ROUND_HALF_UP)
+
+@router.get("/current-portion",summary="Calcular porción corriente de obligaciones financieras")
+def current_portion(as_of_date:date,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
+ cutoff=_year_later(as_of_date)
+ rows=db.execute(text("""
+ SELECT l.id,l.contract_reference,l.status,l.principal_amount,
+        i.id AS installment_id,i.installment_number,i.due_date,i.principal_due,
+        COALESCE(SUM(a.principal_amount),0) AS principal_paid
+ FROM financial_loans l
+ JOIN financial_loan_installments i ON i.business_id=l.business_id AND i.loan_id=l.id
+ LEFT JOIN loan_payment_applications a ON a.business_id=i.business_id AND a.installment_id=i.id
+ WHERE l.business_id=:business_id AND l.status='ACTIVE' AND i.due_date<=:cutoff
+ GROUP BY l.id,l.contract_reference,l.status,l.principal_amount,i.id,i.installment_number,i.due_date,i.principal_due
+ ORDER BY l.contract_reference,i.due_date,i.installment_number
+ """),{"business_id":str(ctx.business_id),"cutoff":cutoff}).mappings().all()
+ loans={}
+ total=Decimal("0.00")
+ for row in rows:
+  pending=max(Decimal("0.00"),Decimal(row["principal_due"])-Decimal(row["principal_paid"]))
+  if pending==0: continue
+  key=str(row["id"])
+  item=loans.setdefault(key,{"loan_id":key,"contract_reference":row["contract_reference"],"installments":[],"current_principal":Decimal("0.00")})
+  item["current_principal"]+=pending
+  item["installments"].append({"installment_number":row["installment_number"],"due_date":row["due_date"].isoformat(),"principal_due":str(row["principal_due"]),"principal_paid":str(row["principal_paid"]),"principal_pending":str(pending)})
+  total+=pending
+ return {"as_of_date":as_of_date.isoformat(),"window_end":cutoff.isoformat(),"currency":"COP","method":"UNPAID_PRINCIPAL_DUE_ON_OR_BEFORE_NEXT_12_MONTHS","current_principal_total":str(total.quantize(CENT)),"loans":[{**item,"current_principal":str(item["current_principal"].quantize(CENT))} for item in loans.values()],"ledger_reclassification_posted":False,"note":"Cálculo auxiliar de presentación. No crea ni modifica comprobantes; la reclasificación contable requiere asiento trazable en período abierto."}
+
 @router.get("/{loan_id}",summary="Consultar saldo y tabla de amortización")
 def get_loan(loan_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Session=Depends(get_db)):
  loan=db.execute(text("""SELECT l.*,p.display_name AS lender_name FROM financial_loans l JOIN third_parties p
