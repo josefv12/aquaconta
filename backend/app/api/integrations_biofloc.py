@@ -1176,11 +1176,12 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 "records_written":write_count,"message":"Datos operativos importados en modo espejo; no se generaron asientos contables."}
     except Exception as exc:
         db.rollback()
+        safe_error = exc.detail if isinstance(exc, HTTPException) else f"Error interno de sincronización ({type(exc).__name__})."
         db.execute(text("""
             UPDATE integration_sync_runs SET status='FAILED',finished_at=now(),
               records_read=:read_count,records_written=:write_count,error_summary=:error
             WHERE id=:run_id
-        """), {"read_count":read_count,"write_count":write_count,"error":str(exc)[:1000],"run_id":str(run_id)})
+        """), {"read_count":read_count,"write_count":write_count,"error":str(safe_error)[:300],"run_id":str(run_id)})
         db.commit()
         if isinstance(exc, HTTPException):
             raise
