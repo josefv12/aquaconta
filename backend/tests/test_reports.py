@@ -1,6 +1,13 @@
 from decimal import Decimal
+from uuid import uuid4
 
-from app.api.reports import profit_loss_amount
+from sqlalchemy.dialects import postgresql
+
+from app.api.reports import (
+    balance_sheet_amount,
+    income_statement_lines_query,
+    profit_loss_amount,
+)
 
 
 def test_contra_revenue_reduces_revenue():
@@ -14,9 +21,6 @@ def test_contra_expense_reduces_expenses():
 def test_regular_revenue_and_expense_keep_expected_signs():
     assert profit_loss_amount("REVENUE", Decimal("0.00"), Decimal("100.00")) == Decimal("100.00")
     assert profit_loss_amount("PRODUCTION_COST", Decimal("80.00"), Decimal("0.00")) == Decimal("80.00")
-from decimal import Decimal
-
-from app.api.reports import balance_sheet_amount
 
 
 def test_contra_asset_reduces_total_assets():
@@ -37,17 +41,8 @@ def test_normal_asset_liability_and_equity_balances_are_positive():
     assert balance_sheet_amount("EQUITY", Decimal("0.00"), Decimal("400.00")) == Decimal("400.00")
 
 
-from uuid import uuid4
-
-from sqlalchemy.dialects import postgresql
-
-from app.api.reports import income_statement_lines_query
-
-
 def test_income_statement_query_excludes_annual_closing_vouchers():
     statement = income_statement_lines_query(uuid4())
-    sql = str(statement.compile(dialect=postgresql.dialect()))
-    assert "accounting_vouchers.voucher_type !=" in sql
-    assert "CLOSING" in statement.compile(
-        dialect=postgresql.dialect()
-    ).params.values()
+    compiled = statement.compile(dialect=postgresql.dialect())
+    assert "accounting_vouchers.voucher_type !=" in str(compiled)
+    assert "CLOSING" in compiled.params.values()
