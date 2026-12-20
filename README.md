@@ -58,18 +58,21 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación CI del commit `b8a8610`: backend y frontend aprobados; compilación backend, 101 pruebas backend, auditoría npm y build TypeScript/Vite completados correctamente. Se añadieron pruebas para validar saldo inicial, movimientos y saldo final en conciliaciones bancarias.
+- Última verificación CI del commit `becaa4b`: backend y frontend aprobados; compilación backend, **107 pruebas backend**, auditoría npm y build TypeScript/Vite completados correctamente. Se añadieron controles de permisos para sincronización y distribución de gastos Biofloc, protección de contabilización frente al cierre concurrente de períodos y bloqueo de reapertura ordinaria de diciembre después del cierre anual.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- Mantener verificada la publicación de los commits aprobados en Render y comprobar salud de API y web después de cada despliegue.
-- Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos; las pruebas unitarias no sustituyen esta validación.
+- Render sigue publicando el commit `7b62749`; la rama ya avanzó más allá de ese SHA. Confirmar el despliegue de la rama actual y comprobar salud de API y web después de cada publicación.
+- Completar pruebas autenticadas de extremo a extremo con datos aislados para cartera, conciliación, presupuestos y préstamos; las pruebas unitarias no sustituyen esta validación.
+- Completar pruebas de concurrencia para contabilización/cierre de períodos, sincronización Biofloc y aplicaciones de pagos.
 - Verificar los informes contra extractos y soportes externos reales.
 - Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
 - Validar el cierre anual con un ejercicio completo y autorizado, incluidos los comprobantes reales, la ecuación contable y el traslado de resultados.
 - Implementar la reclasificación periódica de la porción corriente de obligaciones financieras (vencimientos de los próximos 12 meses) y contrastarla con el mayor.
-- Reforzar el estado de flujo de efectivo para transacciones con múltiples contrapartidas y validar su clasificación contra soportes reales.
+- Reforzar el estado de flujo de efectivo para transacciones con múltiples contrapartidas, incorporar conciliación de efectivo inicial/final y validar su clasificación contra soportes reales.
+- Añadir limitación/rate limiting al inicio de sesión y revisar política de intentos fallidos.
+- Revisar controles de presupuestos activos superpuestos y consistencia de saldos presupuestados.
 - Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
 
 ## Principios
