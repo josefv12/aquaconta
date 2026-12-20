@@ -153,6 +153,9 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
     assert result["projected"]["cycle_closing_date"] is None
     assert result["projected"]["harvest_target_date"] == "2027-04-14"
     assert result["projected"]["complete_through_harvest"] is True
+    cycle_sql = db.statements[0][0]
+    assert "fecha_estimada_cosecha" in cycle_sql
+    assert "LEFT JOIN biofloc_source_records" in cycle_sql
 
 
 def test_cycle_financial_returns_404_for_cycle_outside_business():
