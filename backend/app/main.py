@@ -8,6 +8,7 @@ from app.api.periods import router as periods_router
 from app.api.reports import router as reports_router
 from app.api.cash import router as cash_router
 from app.api.receivables_payables import router as balances_router
+from app.api.financial_documents import router as financial_documents_router
 from app.api.third_parties import router as third_parties_router
 from app.api.voucher_documents import router as voucher_documents_router
 from app.api.integrations_biofloc import router as integrations_biofloc_router
@@ -23,6 +24,7 @@ app.include_router(accounts_router, prefix=settings.api_v1_prefix)
 app.include_router(reports_router, prefix=settings.api_v1_prefix)
 app.include_router(cash_router, prefix=settings.api_v1_prefix)
 app.include_router(balances_router, prefix=settings.api_v1_prefix)
+app.include_router(financial_documents_router, prefix=settings.api_v1_prefix)
 app.include_router(third_parties_router, prefix=settings.api_v1_prefix)
 app.include_router(voucher_documents_router, prefix=settings.api_v1_prefix)
 app.include_router(integrations_biofloc_router, prefix=settings.api_v1_prefix)

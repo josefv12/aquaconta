@@ -1,84 +1,31 @@
-import { useEffect, useState } from 'react'
-import { RefreshCw, ArrowDownLeft, ArrowUpRight } from 'lucide-react'
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
-const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
-const dateFormat = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium' })
-
-type BalanceItem = {
-  third_party_id: string
-  display_name: string
-  party_type: string
-  document_type: string | null
-  document_number: string | null
-  debit_total: string
-  credit_total: string
-  balance: string
-  balance_nature: 'NORMAL' | 'ANTICIPATED_OR_CREDIT'
-  last_activity: string | null
-}
-type BalanceResponse = {
-  kind: 'RECEIVABLE' | 'PAYABLE'
-  account_code: string
-  currency: string
-  items: BalanceItem[]
-  count: number
-  total_balance: string
-  method: string
-}
-
-export default function ReceivablesPayablesPage({ token, kind }: { token: string; kind: 'RECEIVABLE' | 'PAYABLE' }) {
-  const [data, setData] = useState<BalanceResponse | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  async function load() {
-    setLoading(true); setError('')
-    try {
-      const response = await fetch(`${API_URL}/balances/third-parties?kind=${kind}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      const body = await response.json()
-      if (!response.ok) throw new Error(body.detail || 'No fue posible consultar los saldos.')
-      setData(body as BalanceResponse)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error de conexión con AquaConta.')
-    } finally { setLoading(false) }
-  }
-  useEffect(() => { void load() }, [token, kind])
-
-  const title = kind === 'RECEIVABLE' ? 'Cuentas por cobrar' : 'Cuentas por pagar'
-  const subtitle = kind === 'RECEIVABLE'
-    ? 'Saldos pendientes de clientes según el mayor contable.'
-    : 'Obligaciones pendientes con proveedores según el mayor contable.'
-
-  return <>
-    <div className="page-heading">
-      <div><div className="eyebrow">FINANZAS · CARTERA</div><h1>{title}</h1><p>{subtitle}</p></div>
-      <button className="cash-refresh" onClick={() => void load()} disabled={loading}><RefreshCw size={14}/> Actualizar</button>
-    </div>
-    {error && <div className="login-error account-alert">{error}</div>}
-    <section className="cash-account-grid">
-      <div className="cash-total-card">
-        <div className="cash-card-label">{kind === 'RECEIVABLE' ? <ArrowDownLeft size={16}/> : <ArrowUpRight size={16}/>} Saldo neto total</div>
-        <strong>{loading ? 'Cargando…' : money.format(Number(data?.total_balance || 0))}</strong>
-        <small>Cuenta contable {data?.account_code || (kind === 'RECEIVABLE' ? '1201' : '2101')}</small>
-      </div>
-      <div className="cash-account-card"><span>Terceros con saldo</span><strong>{loading ? '—' : data?.count ?? 0}</strong><small>Solo comprobantes contabilizados</small></div>
-    </section>
-    <section className="panel third-party-list-panel">
-      <div className="panel-heading"><div><h2>Detalle por tercero</h2><p>Saldo neto acumulado por cliente o proveedor.</p></div></div>
-      {loading ? <div className="table-empty">Consultando el mayor contable…</div> : !data?.items.length ? <div className="table-empty">No hay saldos pendientes registrados para este módulo.</div> :
-        <div className="accounts-table-wrap"><table className="accounts-table third-party-table"><thead><tr><th>Tercero</th><th>Documento</th><th>Última actividad</th><th>Naturaleza</th><th>Saldo</th></tr></thead><tbody>
-          {data.items.map(item => <tr key={item.third_party_id}>
-            <td><b>{item.display_name}</b><div className="cash-note">{item.party_type === 'CUSTOMER' ? 'Cliente' : item.party_type === 'SUPPLIER' ? 'Proveedor' : item.party_type}</div></td>
-            <td>{item.document_type || '—'} {item.document_number || ''}</td>
-            <td>{item.last_activity ? dateFormat.format(new Date(item.last_activity + 'T12:00:00')) : '—'}</td>
-            <td>{item.balance_nature === 'NORMAL' ? 'Saldo pendiente' : 'Saldo a favor / anticipo'}</td>
-            <td><b>{money.format(Math.abs(Number(item.balance)))}</b></td>
-          </tr>)}
-        </tbody></table></div>}
-      <p className="cash-note">{data?.method || 'Los saldos se calculan desde el libro mayor y no modifican la contabilidad.'}</p>
-    </section>
-  </>
+import { useEffect, useMemo, useState } from 'react'
+import { RefreshCw, ArrowDownLeft, ArrowUpRight, Plus, CheckCircle2, AlertCircle } from 'lucide-react'
+const API_URL=import.meta.env.VITE_API_URL||'http://localhost:8000/api/v1'
+const money=new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0})
+const dateFmt=new Intl.DateTimeFormat('es-CO',{dateStyle:'medium'})
+type Voucher={id:string;voucher_number:number;voucher_type:string;description:string;third_party_id:string|null;status:string;entry_date:string}
+type Document={id:string;kind:'RECEIVABLE'|'PAYABLE';third_party_id:string;document_number:string;issue_date:string;due_date:string;original_amount:string;applied_amount:string;outstanding_amount:string;status:'OPEN'|'OVERDUE'|'SETTLED';overdue_days:number}
+type Balance={account_code:string;total_balance:string;items:{third_party_id:string;display_name:string;document_type:string|null;document_number:string|null;last_activity:string|null;balance:string}[]}
+type Docs={items:Document[];count:number;outstanding_total:string;overdue_count:number}
+export default function ReceivablesPayablesPage({token,kind}:{token:string;kind:'RECEIVABLE'|'PAYABLE'}){
+ const [balances,setBalances]=useState<Balance|null>(null),[docs,setDocs]=useState<Docs|null>(null),[vouchers,setVouchers]=useState<Voucher[]>([])
+ const [loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
+ const [source,setSource]=useState(''),[number,setNumber]=useState(''),[due,setDue]=useState(''),[amount,setAmount]=useState('')
+ const [docId,setDocId]=useState(''),[payment,setPayment]=useState(''),[payAmount,setPayAmount]=useState(''),[memo,setMemo]=useState('')
+ const title=kind==='RECEIVABLE'?'Cuentas por cobrar':'Cuentas por pagar',payType=kind==='RECEIVABLE'?'RECEIPT':'PAYMENT'
+ async function req(path:string,init:RequestInit={}){const r=await fetch(API_URL+path,{...init,headers:{Authorization:'Bearer '+token,...(init.body?{'Content-Type':'application/json'}:{}),...(init.headers||{})}});const b=await r.json();if(!r.ok)throw new Error(b.detail||'No fue posible completar la operación.');return b}
+ async function load(){setLoading(true);setError('');try{const [b,d,v]=await Promise.all([req('/balances/third-parties?kind='+kind),req('/financial-documents?kind='+kind),req('/vouchers')]);setBalances(b);setDocs(d);setVouchers(v)}catch(e){setError(e instanceof Error?e.message:'Error de conexión.')}finally{setLoading(false)}}
+ useEffect(()=>{void load()},[token,kind])
+ const sourceOptions=useMemo(()=>vouchers.filter(v=>v.status==='POSTED'&&v.third_party_id&&v.voucher_type==='GENERAL'),[vouchers])
+ const selected=docs?.items.find(d=>d.id===docId)
+ const paymentOptions=useMemo(()=>vouchers.filter(v=>v.status==='POSTED'&&v.voucher_type===payType&&v.third_party_id&&(!selected||v.third_party_id===selected.third_party_id)),[vouchers,payType,selected])
+ async function createDoc(e:React.FormEvent){e.preventDefault();setSaving(true);setError('');setNotice('');try{const v=sourceOptions.find(x=>x.id===source);if(!v?.third_party_id)throw new Error('Selecciona un comprobante contabilizado con tercero.');await req('/financial-documents',{method:'POST',body:JSON.stringify({kind,third_party_id:v.third_party_id,source_voucher_id:v.id,document_number:number,issue_date:v.entry_date,due_date:due,original_amount:amount})});setSource('');setNumber('');setDue('');setAmount('');setNotice('Documento registrado y vinculado al comprobante.');await load()}catch(e){setError(e instanceof Error?e.message:'No se pudo registrar.')}finally{setSaving(false)}}
+ async function apply(e:React.FormEvent){e.preventDefault();setSaving(true);setError('');setNotice('');try{await req('/financial-documents/'+docId+'/applications',{method:'POST',body:JSON.stringify({payment_voucher_id:payment,amount:payAmount,memo:memo||null})});setPayment('');setPayAmount('');setMemo('');setNotice('Abono aplicado correctamente.');await load()}catch(e){setError(e instanceof Error?e.message:'No se pudo aplicar.')}finally{setSaving(false)}}
+ return <><div className="page-heading"><div><div className="eyebrow">FINANZAS · CARTERA Y OBLIGACIONES</div><h1>{title}</h1><p>Documentos, vencimientos y pagos vinculados a la contabilidad.</p></div><button className="cash-refresh" onClick={()=>void load()} disabled={loading}><RefreshCw size={14}/> Actualizar</button></div>
+ {error&&<div className="login-error account-alert"><AlertCircle size={16}/> {error}</div>}{notice&&<div className="notice"><CheckCircle2 size={16}/> {notice}</div>}
+ <section className="cash-account-grid"><div className="cash-total-card"><div className="cash-card-label">{kind==='RECEIVABLE'?<ArrowDownLeft size={16}/>:<ArrowUpRight size={16}/>} Saldo neto contable</div><strong>{loading?'Cargando…':money.format(Number(balances?.total_balance||0))}</strong><small>Cuenta {balances?.account_code|| (kind==='RECEIVABLE'?'1201':'2101')}</small></div><div className="cash-account-card"><span>Documentos pendientes</span><strong>{docs?.items.filter(d=>d.status!=='SETTLED').length||0}</strong><small>{docs?.overdue_count||0} vencidos</small></div><div className="cash-account-card"><span>Saldo documentado</span><strong>{money.format(Number(docs?.outstanding_total||0))}</strong><small>Facturas registradas</small></div></section>
+ <section className="panel" style={{marginBottom:20}}><div className="panel-heading"><div><h2>Registrar documento</h2><p>Vincula un comprobante contabilizado con una factura o cuenta de cobro.</p></div></div><form className="cash-form-grid" onSubmit={createDoc}><label>Comprobante contabilizado<select value={source} onChange={e=>setSource(e.target.value)} required><option value="">Seleccionar</option>{sourceOptions.map(v=><option key={v.id} value={v.id}>#{v.voucher_number} · {v.description} · {v.entry_date}</option>)}</select></label><label>Número de documento<input value={number} onChange={e=>setNumber(e.target.value)} required maxLength={120} placeholder="Factura / cuenta de cobro"/></label><label>Vencimiento<input type="date" value={due} onChange={e=>setDue(e.target.value)} required/></label><label>Valor<input type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} required placeholder="0"/></label><button className="login-submit" disabled={saving||!source}><Plus size={15}/> Registrar documento</button></form><p className="cash-note">La fecha de emisión se toma del comprobante. Se valida tercero, cuenta contable e importe.</p></section>
+ <section className="panel" style={{marginBottom:20}}><div className="panel-heading"><div><h2>Aplicar pago o abono</h2><p>Relaciona un comprobante de caja/bancos con un documento pendiente.</p></div></div><form className="cash-form-grid" onSubmit={apply}><label>Documento<select value={docId} onChange={e=>{setDocId(e.target.value);setPayment('')}} required><option value="">Seleccionar documento</option>{(docs?.items||[]).filter(d=>d.status!=='SETTLED').map(d=><option key={d.id} value={d.id}>{d.document_number} · {money.format(Number(d.outstanding_amount))}</option>)}</select></label><label>Comprobante {payType}<select value={payment} onChange={e=>setPayment(e.target.value)} required><option value="">Seleccionar pago</option>{paymentOptions.map(v=><option key={v.id} value={v.id}>#{v.voucher_number} · {v.description}</option>)}</select></label><label>Valor del abono<input type="number" min="0.01" step="0.01" value={payAmount} onChange={e=>setPayAmount(e.target.value)} required/></label><label>Nota<input value={memo} onChange={e=>setMemo(e.target.value)} maxLength={500} placeholder="Opcional"/></label><button className="login-submit" disabled={saving||!docId||!payment}><CheckCircle2 size={15}/> Aplicar abono</button></form><p className="cash-note">Solo comprobantes contabilizados, del mismo tercero y con el movimiento correspondiente. Se bloquean sobrepagos y aplicaciones duplicadas por encima del valor disponible.</p></section>
+ <section className="panel third-party-list-panel"><div className="panel-heading"><div><h2>Documentos y vencimientos</h2><p>Importe original, abonos y saldo pendiente por factura.</p></div></div>{loading?<div className="table-empty">Consultando documentos…</div>:!docs?.items.length?<div className="table-empty">No hay documentos registrados. Contabiliza el comprobante y luego vincúlalo aquí.</div>:<div className="accounts-table-wrap"><table className="accounts-table third-party-table"><thead><tr><th>Documento</th><th>Emisión</th><th>Vencimiento</th><th>Original</th><th>Abonos</th><th>Pendiente</th><th>Estado</th></tr></thead><tbody>{docs.items.map(d=><tr key={d.id}><td><b>{d.document_number}</b></td><td>{dateFmt.format(new Date(d.issue_date+'T12:00:00'))}</td><td>{dateFmt.format(new Date(d.due_date+'T12:00:00'))}{d.overdue_days>0&&<div className="cash-note">{d.overdue_days} días vencido</div>}</td><td>{money.format(Number(d.original_amount))}</td><td>{money.format(Number(d.applied_amount))}</td><td><b>{money.format(Number(d.outstanding_amount))}</b></td><td>{d.status==='SETTLED'?'Pagado':d.status==='OVERDUE'?'Vencido':'Pendiente'}</td></tr>)}</tbody></table></div>}<p className="cash-note">Saldo documentado: {money.format(Number(docs?.outstanding_total||0))}. El saldo neto del mayor se muestra por separado para conciliación.</p></section>
+ <section className="panel third-party-list-panel" style={{marginTop:20}}><div className="panel-heading"><div><h2>Saldo por tercero</h2><p>Consulta acumulada del mayor contable.</p></div></div>{!balances?.items.length?<div className="table-empty">No hay saldos contables por tercero.</div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Tercero</th><th>Documento</th><th>Última actividad</th><th>Saldo neto</th></tr></thead><tbody>{balances.items.map(i=><tr key={i.third_party_id}><td><b>{i.display_name}</b></td><td>{i.document_type||'—'} {i.document_number||''}</td><td>{i.last_activity?dateFmt.format(new Date(i.last_activity+'T12:00:00')):'—'}</td><td><b>{money.format(Math.abs(Number(i.balance)))}</b></td></tr>)}</tbody></table></div>}</section></>
 }
