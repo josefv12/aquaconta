@@ -26,6 +26,7 @@ CHILDREN = [
     ("2101", "Cuentas por pagar a proveedores", "LIABILITY", "C", "2"),
     ("2102", "Servicios y gastos por pagar", "LIABILITY", "C", "2"),
     ("2201", "Obligaciones financieras", "LIABILITY", "C", "2"),
+    ("2103", "Obligaciones financieras corrientes", "LIABILITY", "C", "2"),
     ("3101", "Aportes del propietario", "EQUITY", "C", "3"),
     ("3201", "Resultados acumulados", "EQUITY", "C", "3"),
     ("3301", "Resultado del ejercicio", "EQUITY", "C", "3"),
@@ -58,7 +59,7 @@ def seed_default_chart(db: Session, business_id: UUID) -> None:
         return
     parents: dict[str, ChartOfAccount] = {}
     for code, name, account_type, normal_balance in PARENTS:
-        account = ChartOfAccount(business_id=business_id, code=code, name=name, account_type=account_type, normal_balance=normal_balance, is_postable=False, is_active=True)
+        account = ChartOfAccount(business_id=business_id, code=code, name=name, account_type=account_type, normal_balance=normal_balance, cash_flow_activity=("FINANCING" if account_type == "EQUITY" else "OPERATING"), is_postable=False, is_active=True)
         db.add(account)
         parents[code] = account
     db.flush()
