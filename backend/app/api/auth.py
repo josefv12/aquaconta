@@ -61,9 +61,13 @@ def bootstrap(payload: BootstrapRequest, db: Session = Depends(get_db)) -> Token
         raise
 
 
+def _login_email_hash(email: str) -> str:
+    return sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+
 def _register_login_attempt(db: Session, email: str) -> str:
     """Persist a shared, atomic per-email rate limit in PostgreSQL."""
-    email_hash = sha256(email.strip().lower().encode("utf-8")).hexdigest()
+    email_hash = _login_email_hash(email)
     row = db.execute(text("""
         INSERT INTO auth_login_rate_limits(email_hash, window_started_at, attempts)
         VALUES (:email_hash, now(), 1)
