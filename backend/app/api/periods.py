@@ -113,6 +113,27 @@ def annual_close_readiness(
     ).all()
     account_map = {row.code: row for row in accounts}
     missing_accounts = [code for code in ["3201", "3301"] if code not in account_map or not account_map[code].is_active or not account_map[code].is_postable]
+    invalid_accounts = [
+        code for code, row in account_map.items()
+        if row.is_active and row.is_postable and (row.account_type != "EQUITY" or row.normal_balance != "C")
+    ]
+    current_result_balance = Decimal("0.00")
+    if "3301" in account_map:
+        current_result_totals = db.execute(
+            select(
+                func.coalesce(func.sum(JournalEntryLine.debit), 0),
+                func.coalesce(func.sum(JournalEntryLine.credit), 0),
+            )
+            .join(JournalEntry, and_(JournalEntry.id == JournalEntryLine.journal_entry_id, JournalEntry.business_id == ctx.business_id))
+            .join(Voucher, and_(Voucher.id == JournalEntry.voucher_id, Voucher.business_id == ctx.business_id))
+            .where(
+                JournalEntry.business_id == ctx.business_id,
+                JournalEntry.entry_date <= date(year, 12, 31),
+                JournalEntryLine.account_id == account_map["3301"].id,
+                Voucher.status == "POSTED",
+            )
+        ).one()
+        current_result_balance = Decimal(current_result_totals[1]) - Decimal(current_result_totals[0])
     existing_close = db.scalar(
         select(func.count(Voucher.id)).where(
             Voucher.business_id == ctx.business_id,
@@ -142,7 +163,7 @@ def annual_close_readiness(
     annual_result = Decimal("0.00")
     for row in result_rows:
         debit, credit = Decimal(row.debit_total), Decimal(row.credit_total)
-        annual_result += credit - debit if row.account_type == "REVENUE" else debit - credit
+        annual_result += credit - debit
     blockers = []
     if missing_months:
         blockers.append("Faltan períodos mensuales: " + ", ".join(str(month) for month in missing_months) + ".")
@@ -152,6 +173,10 @@ def annual_close_readiness(
         blockers.append(f"Existen {draft_count} comprobantes en borrador.")
     if missing_accounts:
         blockers.append("Faltan cuentas patrimoniales activas e imputables: " + ", ".join(missing_accounts) + ".")
+    if invalid_accounts:
+        blockers.append("Las cuentas 3201/3301 deben ser patrimoniales de naturaleza crédito: " + ", ".join(invalid_accounts) + ".")
+    if current_result_balance != 0:
+        blockers.append("La cuenta 3301 tiene saldo previo que debe regularizarse antes del cierre.")
     if existing_close:
         blockers.append("Ya existe un comprobante de cierre anual para este ejercicio.")
     if datetime.now(ZoneInfo("America/Bogota")).date() <= date(year, 12, 31):
@@ -165,7 +190,7 @@ def annual_close_readiness(
         "draft_vouchers": draft_count,
         "annual_result_before_close": str(annual_result.quantize(Decimal("0.01"))),
         "required_equity_accounts": {
-            code: {"name": row.name, "active": row.is_active, "postable": row.is_postable}
+            code: {"name": row.name, "active": row.is_active, "postable": row.is_postable, "account_type": row.account_type, "normal_balance": row.normal_balance}
             for code, row in account_map.items()
         },
         "existing_closing_voucher": bool(existing_close),
