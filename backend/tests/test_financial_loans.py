@@ -30,3 +30,7 @@ def test_reversal_swaps_debits_and_credits_without_changing_accounts():
     assert reversed_lines[1]["account_id"]=="income"
     assert reversed_lines[1]["debit"]==Decimal("0.00")
     assert reversed_lines[1]["credit"]==Decimal("50.00")
+
+def test_annual_effective_rate_is_converted_to_effective_monthly_rate():
+    _,rows=amortization_schedule(Decimal("12000.00"),Decimal("12.0000"),12,date(2027,1,1))
+    assert rows[0]["interest_due"]==Decimal("113.87")

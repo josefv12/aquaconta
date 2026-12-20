@@ -50,7 +50,7 @@ def _add_month(d:date,n:int)->date:
  return date(year,month,min(d.day,monthrange(year,month)[1]))
 
 def amortization_schedule(principal:Decimal,annual_rate:Decimal,months:int,first_due:date):
- monthly_rate=annual_rate/Decimal("1200")
+ monthly_rate=(Decimal("1")+annual_rate/Decimal("100"))**(Decimal("1")/Decimal("12"))-Decimal("1")
  if monthly_rate==0:payment=(principal/Decimal(months)).quantize(CENT,rounding=ROUND_HALF_UP)
  else:payment=(principal*monthly_rate/(Decimal(1)-(Decimal(1)+monthly_rate)**(-months))).quantize(CENT,rounding=ROUND_HALF_UP)
  balance=principal
