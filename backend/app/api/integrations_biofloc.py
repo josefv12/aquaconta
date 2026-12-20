@@ -17,6 +17,7 @@ from app.models.accounting import ProductionCycleMirror
 
 router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
 WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
+AQUACONTA_TARGET_CYCLE_WEEKS = 20
 
 
 def _require_write(ctx: AuthContext) -> None:
@@ -65,6 +66,18 @@ def _as_date(value):
         return date.fromisoformat(str(value)[:10])
     except ValueError:
         return None
+
+
+def cycle_harvest_target_date(
+    stocking_date: date | None,
+    actual_closing_date: date | None,
+) -> date | None:
+    """Use the actual close when present; otherwise AquaConta's 20-week target."""
+    if actual_closing_date is not None:
+        return actual_closing_date
+    if stocking_date is None:
+        return None
+    return stocking_date + timedelta(weeks=AQUACONTA_TARGET_CYCLE_WEEKS)
 
 
 def has_continuous_budget_coverage(
@@ -1192,7 +1205,9 @@ def biofloc_cycle_financial(
     month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
     month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
     has_budget = bool(budget_items)
-    harvest_target_date = cycle["closing_date"] or cycle["estimated_harvest_date"]
+    harvest_target_date = cycle_harvest_target_date(
+        cycle["stocking_date"], cycle["closing_date"]
+    )
     complete_through_harvest = has_continuous_budget_coverage(
         [(row["period_start"], row["period_end"]) for row in budgets],
         cycle["today"],
