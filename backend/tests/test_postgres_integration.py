@@ -63,6 +63,26 @@ def test_postgres_login_limit_blocks_after_ten_and_resets_after_window():
             connection.execute(text("DELETE FROM auth_login_rate_limits WHERE email_hash=:key"), {"key": key})
 
 
+def test_postgres_login_limit_prunes_stale_hashes():
+    stale_email = f"stale-limit-{uuid4()}@example.test"
+    active_email = f"active-limit-{uuid4()}@example.test"
+    stale_key = _login_email_hash(stale_email)
+    with Session(engine) as db:
+        db.execute(text("""
+            INSERT INTO auth_login_rate_limits(email_hash,window_started_at,attempts,updated_at)
+            VALUES (:key,now()-interval '2 days',3,now()-interval '2 days')
+        """), {"key": stale_key})
+        db.commit()
+        _register_login_attempt(db, active_email)
+        assert db.execute(
+            text("SELECT COUNT(*) FROM auth_login_rate_limits WHERE email_hash=:key"),
+            {"key": stale_key},
+        ).scalar_one() == 0
+        db.execute(
+            text("DELETE FROM auth_login_rate_limits WHERE email_hash=:key"),
+            {"key": _login_email_hash(active_email)},
+        )
+        db.commit()
 def test_postgres_login_limit_is_atomic_under_concurrent_requests():
     email = f"concurrent-limit-{uuid4()}@example.test"
     key = _login_email_hash(email)
