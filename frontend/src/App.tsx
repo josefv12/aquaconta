@@ -268,6 +268,98 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
   </section>
 }
 
+type CycleFinancialView = {
+  cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null}
+  month:string
+  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};cost_snapshot_at:string|null}
+  monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string}
+  projected:{status:string;active_cycle_budget_remaining:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;complete_through_harvest:boolean;note:string}
+}
+function CycleFinancialOverview({token}:{token:string}) {
+  const [cycles,setCycles]=useState<BioflocCycle[]>([])
+  const [cycleId,setCycleId]=useState('')
+  const [month,setMonth]=useState(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})
+  const [view,setView]=useState<CycleFinancialView|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState('')
+  async function loadCycles(){
+    setLoading(true);setError('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/status',{headers:{Authorization:'Bearer '+token}})
+      const body=await response.json()
+      if(!response.ok)throw new Error(body.detail||'No fue posible consultar los ciclos.')
+      const available=(body.cycles||[]) as BioflocCycle[]
+      setCycles(available)
+      const chosen=available.find(x=>String(x.status||'').toUpperCase()==='ACTIVO')||available[0]
+      if(chosen)setCycleId(current=>available.some(x=>x.source_cycle_id===current)?current:chosen.source_cycle_id)
+      else setCycleId('')
+    }catch(e){setError(e instanceof Error?e.message:'Error consultando ciclos.')}
+    finally{setLoading(false)}
+  }
+  async function loadFinancial(id:string,selectedMonth:string){
+    if(!id)return
+    setLoading(true);setError('')
+    try{
+      const response=await fetch(API_URL+'/integrations/biofloc/cycles/'+encodeURIComponent(id)+'/financial?month='+selectedMonth,{headers:{Authorization:'Bearer '+token}})
+      const body=await response.json()
+      if(!response.ok)throw new Error(body.detail||'No fue posible consultar las finanzas del ciclo.')
+      setView(body as CycleFinancialView)
+    }catch(e){setError(e instanceof Error?e.message:'Error consultando finanzas del ciclo.');setView(null)}
+    finally{setLoading(false)}
+  }
+  useEffect(()=>{void loadCycles()},[token])
+  useEffect(()=>{if(cycleId)void loadFinancial(cycleId,month)},[cycleId,month,token])
+  const cycle=cycles.find(x=>x.source_cycle_id===cycleId)
+  return <section className="panel cycle-financial-panel">
+    <div className="panel-heading"><div><h2>Finanzas del ciclo</h2><p>Consulta separada de costos operativos, movimientos contables y presupuesto.</p></div><span className="muted-tag">Acumulado · mensual · proyectado</span></div>
+    <div className="voucher-meta">
+      <label>Ciclo productivo<select value={cycleId} onChange={e=>setCycleId(e.target.value)} disabled={loading&&!cycles.length}><option value="">Selecciona un ciclo</option>{cycles.map(c=><option key={c.source_cycle_id} value={c.source_cycle_id}>{c.cycle_code} · {c.status}</option>)}</select></label>
+      <label>Mes a consultar<input type="month" value={month} onChange={e=>setMonth(e.target.value)}/></label>
+    </div>
+    {error&&<div className="login-error account-alert">{error}</div>}
+    {loading?<div className="table-empty">Calculando perspectivas financieras…</div>:!view?<div className="empty-state"><b>No hay ciclos disponibles</b><span>Sincroniza Biofloc para consultar la información financiera por ciclo.</span></div>:<>
+      <div className="metric-grid">
+        <Metric title="Costo operativo acumulado" value={money.format(Number(view.accumulated.biofloc_direct_cost))} icon={<Package/>} note="Costo directo informado por Biofloc" tone="blue"/>
+        <Metric title="Costos contables acumulados" value={money.format(Number(view.accumulated.accounting_posted_cost))} icon={<BookOpen/>} note="Comprobantes contabilizados y vinculados" tone="orange"/>
+        <Metric title="Ingresos contabilizados" value={money.format(Number(view.accumulated.accounting_posted_revenue))} icon={<ArrowDownLeft/>} note="Ingresos asociados al ciclo" tone="green"/>
+      </div>
+      <div className="dashboard-grid">
+        <section className="panel">
+          <div className="panel-heading"><div><h3>Acumulado desde la siembra</h3><p>{view.cycle.stocking_date||'Fecha de siembra no informada'} · {view.cycle.status}</p></div></div>
+          <div className="dashboard-period-summary">
+            <div><span>Alevinos</span><b>{money.format(Number(view.accumulated.cost_components.fingerlings))}</b></div>
+            <div><span>Alimento</span><b>{money.format(Number(view.accumulated.cost_components.feed))}</b></div>
+            <div><span>Insumos Biofloc</span><b>{money.format(Number(view.accumulated.cost_components.biofloc_inputs))}</b></div>
+            <div><span>Otros costos directos</span><b>{money.format(Number(view.accumulated.cost_components.other_direct))}</b></div>
+            <div><span>Costos de estanque sin asignar</span><b>{money.format(Number(view.accumulated.cost_components.tank_unallocated))}</b></div>
+          </div>
+          <p className="cash-note">Cosechado: {view.accumulated.harvested_kg===null?'Sin dato':Number(view.accumulated.harvested_kg).toLocaleString('es-CO')+' kg'} · Vendido: {view.accumulated.sold_kg===null?'Sin dato':Number(view.accumulated.sold_kg).toLocaleString('es-CO')+' kg'} · Costo/kg: {view.accumulated.cost_per_kg===null?'No calculable':money.format(Number(view.accumulated.cost_per_kg))}</p>
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><div><h3>Mes seleccionado</h3><p>{view.month}</p></div></div>
+          <div className="dashboard-period-summary">
+            <div><span>Consumo de inventario Biofloc</span><b>{money.format(Number(view.monthly.biofloc_inventory_consumption))}</b></div>
+            <div><span>Movimientos de consumo</span><b>{view.monthly.biofloc_issue_movements}</b></div>
+            <div><span>Costos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_cost))}</b></div>
+            <div><span>Ingresos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_revenue))}</b></div>
+          </div>
+        </section>
+      </div>
+      <section className="panel">
+        <div className="panel-heading"><div><h3>Proyección hasta cosecha</h3><p>Presupuesto activo asignado directamente a este ciclo.</p></div><span className="muted-tag">{view.projected.status==='BUDGET_AVAILABLE'?'Con presupuesto':'Sin presupuesto'}</span></div>
+        <div className="dashboard-period-summary">
+          <div><span>Presupuesto futuro disponible</span><b>{money.format(Number(view.projected.active_cycle_budget_remaining))}</b></div>
+          <div><span>Cobertura del presupuesto hasta</span><b>{view.projected.budget_coverage_end||'Sin cobertura'}</b></div>
+          <div><span>Fecha estimada de cierre</span><b>{view.projected.cycle_closing_date||'No informada'}</b></div>
+          <div><span>Cobertura hasta cosecha</span><b>{view.projected.complete_through_harvest?'Completa':'Incompleta'}</b></div>
+        </div>
+        {!view.projected.budgets.length?<div className="empty-state"><b>No hay presupuesto activo para este ciclo.</b><span>Registra un presupuesto y asigna sus rubros al ciclo en el módulo Presupuestos. No se estiman gastos futuros sin una base aprobada.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Presupuesto</th><th>Periodo</th><th>Planeado</th><th>Ejecutado contable</th><th>Saldo</th></tr></thead><tbody>{view.projected.budgets.map((b,i)=><tr key={b.name+i}><td>{b.name}</td><td>{b.period_start} – {b.period_end}</td><td>{money.format(Number(b.planned_amount))}</td><td>{money.format(Number(b.actual_posted))}</td><td>{money.format(Number(b.remaining))}</td></tr>)}</tbody></table></div>}
+        <p className="cash-note">{view.projected.note}</p>
+      </section>
+    </>}
+  </section>
+}
+
 function BioflocIntegrationPage({token}:{token:string}) {
   const [data,setData]=useState<BioflocStatus|null>(null)
   const [inventory,setInventory]=useState<BioflocInventory|null>(null)
@@ -322,6 +414,7 @@ function BioflocIntegrationPage({token}:{token:string}) {
     <div className="page-heading"><div><div className="eyebrow">INTEGRACIÓN OPERATIVA</div><h1>Ciclos productivos</h1><p>Consulta lotes, cosechas y costos operativos sincronizados desde Biofloc ERP.</p></div><button className="login-submit" onClick={()=>void synchronize()} disabled={syncing||loading||!data?.connected_configured}>{syncing?'Sincronizando…':'Sincronizar Biofloc'}</button></div>
     {error&&<div className="login-error account-alert">{error}</div>}
     {message&&<div className="notice"><ShieldCheck size={17}/><span>{message}</span></div>}
+    <CycleFinancialOverview token={token}/>
     {loading?<div className="panel table-empty">Consultando estado de la integración…</div>:<>
       <div className="notice"><Activity size={17}/><span><b>{data?.connected_configured?'Conexión configurada':'Falta configuración'}</b> · Los datos se importan en modo espejo. Esta sincronización no crea comprobantes contables ni modifica Biofloc.</span></div>
       <section className="metric-grid">
