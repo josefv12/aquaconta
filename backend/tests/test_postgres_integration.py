@@ -165,3 +165,41 @@ def test_biofloc_tombstones_preserve_missing_rows_and_clear_when_source_returns(
     ).mappings().one()
     assert product["restored"] is True
     assert cycle["restored"] is True
+
+
+def test_biofloc_sync_advisory_lock_serializes_same_business():
+    lock_key = f"aquaconta-biofloc-sync:{uuid4()}"
+    lock_sql = text("SELECT pg_try_advisory_lock(hashtextextended(:lock_key,0))")
+    unlock_sql = text("SELECT pg_advisory_unlock(hashtextextended(:lock_key,0))")
+    first = engine.connect()
+    second = engine.connect()
+    first_locked = False
+    second_locked = False
+    try:
+        first_locked = bool(first.execute(lock_sql, {"lock_key": lock_key}).scalar_one())
+        first.commit()
+        second_locked = bool(second.execute(lock_sql, {"lock_key": lock_key}).scalar_one())
+        second.commit()
+        assert first_locked is True
+        assert second_locked is False
+
+        assert first.execute(unlock_sql, {"lock_key": lock_key}).scalar_one() is True
+        first.commit()
+        second_locked = bool(second.execute(lock_sql, {"lock_key": lock_key}).scalar_one())
+        second.commit()
+        assert second_locked is True
+    finally:
+        if first_locked:
+            try:
+                first.execute(unlock_sql, {"lock_key": lock_key})
+                first.commit()
+            except Exception:
+                first.rollback()
+        if second_locked:
+            try:
+                second.execute(unlock_sql, {"lock_key": lock_key})
+                second.commit()
+            except Exception:
+                second.rollback()
+        first.close()
+        second.close()
