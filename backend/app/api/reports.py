@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -598,18 +598,18 @@ def cash_flow(
             "cash_outflow": money(max(-cash_net, Decimal("0.00"))),
         })
 
-    net_change = sum(sections.values(), Decimal("0.00"))
+    classified_net_change = sum(sections.values(), Decimal("0.00"))
     opening_cash_balance = Decimal(
-        db.scalar(cash_balance_query(ctx.business_id, start_date.replace(day=1) - __import__("datetime").timedelta(days=1)))
-        or 0
+        db.scalar(cash_balance_query(ctx.business_id, start_date - timedelta(days=1))) or 0
     )
     closing_cash_balance = Decimal(
         db.scalar(cash_balance_query(ctx.business_id, end_date)) or 0
     )
-    # The cash movement is reconciled to the posted ledger balances. If the
-    # classified sections omit a movement, expose the difference instead of
-    # silently claiming that the cash-flow statement balances.
-    reconciliation_difference = closing_cash_balance - opening_cash_balance - net_change
+    # The actual net change comes from the posted cash/bank ledger. The
+    # activity classification remains an approximation and its difference
+    # is shown explicitly rather than hidden.
+    net_change = closing_cash_balance - opening_cash_balance
+    reconciliation_difference = net_change - classified_net_change
     return {
         "start_date": start_date.isoformat(),
         "end_date": end_date.isoformat(),
@@ -618,6 +618,7 @@ def cash_flow(
         "investing_cash_flow": money(sections["investing"]),
         "financing_cash_flow": money(sections["financing"]),
         "net_change_in_cash": money(net_change),
+        "classified_net_change": money(classified_net_change),
         "opening_cash_balance": money(opening_cash_balance),
         "closing_cash_balance": money(closing_cash_balance),
         "reconciliation_difference": money(reconciliation_difference),
