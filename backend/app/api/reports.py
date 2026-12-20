@@ -495,6 +495,7 @@ def cash_flow(
             ChartOfAccount.code,
             ChartOfAccount.name,
             ChartOfAccount.account_type,
+            ChartOfAccount.cash_flow_activity,
             JournalEntryLine.debit,
             JournalEntryLine.credit,
         )
@@ -538,6 +539,8 @@ def cash_flow(
         "investing": Decimal("0.00"),
         "financing": Decimal("0.00"),
     }
+    unclassified_cash_flow = Decimal("0.00")
+    unclassified_entries = []
     details = []
     for entry_rows in entries.values():
         cash_net = sum(
@@ -549,46 +552,34 @@ def cash_flow(
             continue
 
         counterpart_rows = [row for row in entry_rows if row.code not in {"1101", "1102"}]
-        if not counterpart_rows:
+        activities = {row.cash_flow_activity for row in counterpart_rows}
+        # A voucher that mixes operating, investing or financing counterparts
+        # cannot be allocated reliably from the double-entry lines alone.
+        # Keep its cash movement visible but do not invent a proportional split.
+        if not counterpart_rows or len(activities) != 1 or None in activities:
+            unclassified_cash_flow += cash_net
+            first = entry_rows[0]
+            reason = "El comprobante no tiene contrapartida clasificable." if not counterpart_rows else "El comprobante mezcla actividades o contiene cuentas sin clasificación."
+            unclassified_entries.append({
+                "date": first.entry_date.isoformat(),
+                "voucher_number": first.voucher_number,
+                "description": first.entry_description,
+                "cash_net": money(cash_net),
+                "reason": reason,
+            })
+            details.append({
+                "date": first.entry_date.isoformat(),
+                "voucher_number": first.voucher_number,
+                "description": first.entry_description,
+                "cash_inflow": money(max(cash_net, Decimal("0.00"))),
+                "cash_outflow": money(max(-cash_net, Decimal("0.00"))),
+                "activity": None,
+                "classification_status": "REQUIRES_REVIEW",
+            })
             continue
 
-        # Clasificación según la naturaleza económica de la contrapartida.
-        # Proveedores y servicios por pagar son capital de trabajo operativo,
-        # no financiación. La deuda financiera y el patrimonio sí son financiación.
-        # La adquisición/venta de propiedad, planta y equipo se clasifica como inversión.
-        weights: dict[str, Decimal] = {}
-        for row in counterpart_rows:
-            code = row.code
-            if code.startswith("15"):
-                category = "investing"
-            elif code == "2201" or row.account_type == "EQUITY":
-                category = "financing"
-            elif code in {"2101", "2102"}:
-                category = "operating"
-            elif row.account_type in {"REVENUE", "EXPENSE", "PRODUCTION_COST", "COST_OF_SALES"}:
-                category = "operating"
-            elif row.account_type in {"ASSET", "LIABILITY"}:
-                # Cartera, inventarios, proveedores y otros saldos de operación
-                # se tratan como capital de trabajo salvo clasificación explícita arriba.
-                category = "operating"
-            else:
-                category = "operating"
-            weight = abs(Decimal(row.debit) - Decimal(row.credit))
-            weights[category] = weights.get(category, Decimal("0.00")) + weight
-
-        total_weight = sum(weights.values(), Decimal("0.00"))
-        if total_weight == 0:
-            continue
-
-        allocated = Decimal("0.00")
-        categories = list(weights.items())
-        for index, (category, weight) in enumerate(categories):
-            amount = cash_net - allocated if index == len(categories) - 1 else (
-                cash_net * weight / total_weight
-            )
-            sections[category] += amount
-            allocated += amount
-
+        activity = next(iter(activities)).lower()
+        sections[activity] += cash_net
         first = entry_rows[0]
         details.append({
             "date": first.entry_date.isoformat(),
@@ -596,6 +587,8 @@ def cash_flow(
             "description": first.entry_description,
             "cash_inflow": money(max(cash_net, Decimal("0.00"))),
             "cash_outflow": money(max(-cash_net, Decimal("0.00"))),
+            "activity": activity.upper(),
+            "classification_status": "CLASSIFIED",
         })
 
     classified_net_change = sum(sections.values(), Decimal("0.00"))
@@ -619,13 +612,17 @@ def cash_flow(
         "financing_cash_flow": money(sections["financing"]),
         "net_change_in_cash": money(net_change),
         "classified_net_change": money(classified_net_change),
+        "unclassified_cash_flow": money(unclassified_cash_flow),
+        "is_fully_classified": unclassified_cash_flow == 0,
+        "classification_status": "COMPLETE" if unclassified_cash_flow == 0 else "REQUIRES_REVIEW",
+        "unclassified_entries": unclassified_entries,
         "opening_cash_balance": money(opening_cash_balance),
         "closing_cash_balance": money(closing_cash_balance),
         "reconciliation_difference": money(reconciliation_difference),
         "is_reconciled": reconciliation_difference == 0,
-        "method": "DIRECT_APPROXIMATION_RECONCILED_TO_POSTED_LEDGER_BALANCES",
+        "method": "ACCOUNT_LEVEL_ACTIVITY_CLASSIFICATION_NO_AUTOMATIC_SPLIT_FOR_MIXED_ENTRIES",
         "movements": details,
-        "note": "La variación neta se contrasta con los saldos contables acumulados de caja y bancos (1101/1102). La clasificación por actividad sigue siendo una aproximación y cualquier diferencia queda expuesta en reconciliation_difference.",
+        "note": "Las cuentas se clasifican explícitamente por actividad. Los comprobantes con contrapartidas de actividades distintas o cuentas sin clasificación se muestran como no clasificados; no se reparten proporcionalmente ni se ocultan. La variación neta se concilia contra caja y bancos (1101/1102).",
     }
 
 
