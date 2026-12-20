@@ -55,8 +55,8 @@ def _applied_total(db: Session,business_id: UUID,document_id: UUID|None=None,vou
     if voucher_id: q=q.where(PaymentApplication.payment_voucher_id==voucher_id)
     return Decimal(db.scalar(q) or 0)
 
-def _document_payload(db: Session,doc: FinancialDocument,today: date)->dict:
-    applied=_applied_total(db,doc.business_id,document_id=doc.id)
+def _document_payload(db: Session,doc: FinancialDocument,today: date,applied_amount: Decimal|None=None)->dict:
+    applied=applied_amount if applied_amount is not None else _applied_total(db,doc.business_id,document_id=doc.id)
     outstanding=max(Decimal("0.00"),Decimal(doc.original_amount)-applied)
     overdue=max(0,(today-doc.due_date).days) if outstanding>0 else 0
     return {"id":str(doc.id),"kind":doc.kind,"third_party_id":str(doc.third_party_id),"source_voucher_id":str(doc.source_voucher_id),"document_number":doc.document_number,"issue_date":doc.issue_date.isoformat(),"due_date":doc.due_date.isoformat(),"original_amount":str(doc.original_amount),"applied_amount":str(applied),"outstanding_amount":str(outstanding),"status":"SETTLED" if outstanding==0 else ("OVERDUE" if doc.due_date<today else "OPEN"),"overdue_days":overdue}
@@ -64,7 +64,14 @@ def _document_payload(db: Session,doc: FinancialDocument,today: date)->dict:
 @router.get("",summary="Listar documentos de cartera y obligaciones")
 def list_financial_documents(kind: Literal["RECEIVABLE","PAYABLE"]=Query(default="RECEIVABLE"),ctx: AuthContext=Depends(get_auth_context),db: Session=Depends(get_db))->dict:
     docs=list(db.scalars(select(FinancialDocument).where(FinancialDocument.business_id==ctx.business_id,FinancialDocument.kind==kind).order_by(FinancialDocument.due_date,FinancialDocument.document_number).limit(500)).all())
-    items=[_document_payload(db,d,_business_today(db,ctx.business_id)) for d in docs]
+    applied_rows=db.execute(
+        select(PaymentApplication.financial_document_id,func.coalesce(func.sum(PaymentApplication.amount),0))
+        .where(PaymentApplication.business_id==ctx.business_id,PaymentApplication.financial_document_id.in_([d.id for d in docs]))
+        .group_by(PaymentApplication.financial_document_id)
+    ).all() if docs else []
+    applied_by_document={document_id:Decimal(amount or 0) for document_id,amount in applied_rows}
+    today=_business_today(db,ctx.business_id)
+    items=[_document_payload(db,d,today,applied_by_document.get(d.id,Decimal("0.00"))) for d in docs]
     return {"kind":kind,"items":items,"count":len(items),"original_total":str(sum((Decimal(x["original_amount"]) for x in items),Decimal("0.00"))),"applied_total":str(sum((Decimal(x["applied_amount"]) for x in items),Decimal("0.00"))),"outstanding_total":str(sum((Decimal(x["outstanding_amount"]) for x in items),Decimal("0.00"))),"overdue_count":sum(x["status"]=="OVERDUE" for x in items)}
 
 @router.post("",status_code=status.HTTP_201_CREATED,summary="Registrar documento por cobrar o pagar")
