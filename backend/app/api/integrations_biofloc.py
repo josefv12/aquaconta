@@ -950,6 +950,21 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         VALUES (:business_id,'BIOFLOC','FULL_READ_ONLY','RUNNING') RETURNING id
     """), {"business_id": str(ctx.business_id)}).scalar_one()
     db.commit()
+    # Serialize full snapshots per company. A transaction-scoped advisory lock
+    # prevents two syncs from interleaving upserts and publishing partial runs.
+    sync_locked = db.execute(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key,0))"),
+        {"lock_key": f"aquaconta-biofloc-sync:{ctx.business_id}"},
+    ).scalar_one()
+    if not sync_locked:
+        db.execute(text("""
+            UPDATE integration_sync_runs
+            SET status='FAILED', finished_at=now(),
+                error_summary='Ya existe una sincronización Biofloc en ejecución.'
+            WHERE id=:run_id
+        """), {"run_id": str(run_id)})
+        db.commit()
+        raise HTTPException(status_code=409, detail="Ya existe una sincronización Biofloc en ejecución. Intenta nuevamente cuando termine.")
     read_count = 0
     write_count = 0
     try:
