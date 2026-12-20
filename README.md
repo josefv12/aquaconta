@@ -76,3 +76,10 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - No se inventan costos, ingresos, ventas, pagos ni movimientos.
 - La partida doble debe estar balanceada antes de contabilizar.
 - Los reportes se calculan a partir de comprobantes contabilizados.
+
+
+### Porción corriente de préstamos
+
+La API expone `GET /api/v1/financial-loans/current-portion?as_of_date=YYYY-MM-DD` para calcular, por préstamo y cuota, el capital pendiente con vencimiento hasta los próximos doce meses (incluye cuotas vencidas no pagadas). El cálculo descuenta las aplicaciones de capital ya registradas y no permite saldos negativos.
+
+Este endpoint es una consulta auxiliar de presentación: **no crea asientos ni reclasifica el mayor**. La reclasificación contable formal sigue pendiente hasta implementar una cuenta corriente separada, un comprobante trazable e idempotente y su reversión/ajuste en períodos contables abiertos.
