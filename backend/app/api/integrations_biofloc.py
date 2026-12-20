@@ -960,7 +960,8 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 cycle = ProductionCycleMirror(id=mirror_id, business_id=ctx.business_id, source_cycle_id=source_id,
                     source_tank_id=str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None,
                     cycle_code=str(lot.get("codigo") or source_id), status=status_name,
-                    stocking_date=_as_date(lot.get("fecha_siembra")), closing_date=_as_date(lot.get("fecha_cierre")))
+                    stocking_date=_as_date(lot.get("fecha_siembra")), closing_date=_as_date(lot.get("fecha_cierre")),
+                    estimated_harvest_date=_as_date(lot.get("fecha_estimada_cosecha")))
                 db.add(cycle)
             else:
                 cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
@@ -968,6 +969,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 cycle.status = status_name
                 cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
                 cycle.closing_date = _as_date(lot.get("fecha_cierre"))
+                cycle.estimated_harvest_date = _as_date(lot.get("fecha_estimada_cosecha"))
                 cycle.synced_at = datetime.now(timezone.utc)
             read_count += 1
         db.flush()
@@ -1084,7 +1086,7 @@ def biofloc_cycle_financial(
 ):
     cycle = db.execute(text("""
         SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date,
-               CURRENT_DATE AS today
+               estimated_harvest_date, CURRENT_DATE AS today
         FROM production_cycles_mirror
         WHERE business_id=:business_id AND source_cycle_id=:cycle_id
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
@@ -1190,10 +1192,11 @@ def biofloc_cycle_financial(
     month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
     month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
     has_budget = bool(budget_items)
+    harvest_target_date = cycle["closing_date"] or cycle["estimated_harvest_date"]
     complete_through_harvest = has_continuous_budget_coverage(
         [(row["period_start"], row["period_end"]) for row in budgets],
         cycle["today"],
-        cycle["closing_date"],
+        harvest_target_date,
     )
     return {
         "cycle": {
@@ -1203,6 +1206,7 @@ def biofloc_cycle_financial(
             "status": cycle["status"],
             "stocking_date": cycle["stocking_date"].isoformat() if cycle["stocking_date"] else None,
             "closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
+            "estimated_harvest_date": cycle["estimated_harvest_date"].isoformat() if cycle["estimated_harvest_date"] else None,
         },
         "month": month,
         "accumulated": {
@@ -1233,6 +1237,8 @@ def biofloc_cycle_financial(
             "budgets": budget_items,
             "budget_coverage_end": budget_coverage_end.isoformat() if budget_coverage_end else None,
             "cycle_closing_date": cycle["closing_date"].isoformat() if cycle["closing_date"] else None,
+            "estimated_harvest_date": cycle["estimated_harvest_date"].isoformat() if cycle["estimated_harvest_date"] else None,
+            "harvest_target_date": harvest_target_date.isoformat() if harvest_target_date else None,
             "complete_through_harvest": bool(has_budget and complete_through_harvest),
             "note": "La proyección usa únicamente presupuestos ACTIVOS asociados a este ciclo y descuenta su ejecución contable contabilizada. El costo operativo espejo de Biofloc se presenta por separado: no se suma automáticamente al gasto contable para evitar doble contabilización.",
         },
