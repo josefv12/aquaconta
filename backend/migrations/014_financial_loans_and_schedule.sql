@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS financial_loan_installments (
  principal_due NUMERIC(18,2) NOT NULL CHECK(principal_due>0),
  interest_due NUMERIC(18,2) NOT NULL CHECK(interest_due>=0),
  total_due NUMERIC(18,2) NOT NULL CHECK(total_due>0),
- UNIQUE(business_id,id), UNIQUE(business_id,loan_id,installment_number),
+ UNIQUE(business_id,id), UNIQUE(business_id,loan_id,id), UNIQUE(business_id,loan_id,installment_number),
  FOREIGN KEY(business_id,loan_id) REFERENCES financial_loans(business_id,id)
 );
 CREATE INDEX IF NOT EXISTS idx_financial_loan_installments_due ON financial_loan_installments(business_id,due_date);
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS loan_payment_applications (
  applied_at TIMESTAMPTZ NOT NULL DEFAULT now(), memo VARCHAR(500),
  UNIQUE(business_id,id),
  FOREIGN KEY(business_id,loan_id) REFERENCES financial_loans(business_id,id),
- FOREIGN KEY(business_id,installment_id) REFERENCES financial_loan_installments(business_id,id),
+ FOREIGN KEY(business_id,loan_id,installment_id) REFERENCES financial_loan_installments(business_id,loan_id,id),
  FOREIGN KEY(business_id,payment_voucher_id) REFERENCES accounting_vouchers(business_id,id),
  CHECK(principal_amount+interest_amount>0)
 );
