@@ -593,7 +593,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
 
 
         # Reappearance clears the tombstone and does not duplicate the source row.
-        source_lists["/api/v1/gastos/"] = [expense]
+        source_lists["/api/v1/gastos/"] = [expense, tank_expense, general_expense, other_tank_expense]
         third_sync = client.post("/api/v1/integrations/biofloc/sync", headers=headers)
         assert third_sync.status_code == 200, third_sync.text
         restored = _scalar("""
