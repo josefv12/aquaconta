@@ -9,4 +9,4 @@ Las migraciones son exclusivas de AquaConta y se ejecutan explícitamente; la AP
 
 El ejecutor usa advisory lock transaccional, rechaza versiones duplicadas y registra cada migración en la misma transacción. Las ya registradas se omiten. No modifica ni elimina datos de negocio.
 
-Historial: 001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 refuerza la integridad de coincidencias bancarias por empresa a nivel de base de datos. Las asignaciones Biofloc siguen sin generar asientos ni modificar la fuente.
+Historial: 001–005 núcleo contable; 006 espejos Biofloc; 007 clasificación de liquidez; 008 asignaciones manuales; 009 idempotencia de eventos; 010 cartera documental y abonos; 011 conciliaciones bancarias; 012 refuerza la integridad de coincidencias bancarias por empresa a nivel de base de datos; 013 incorpora presupuestos por cuenta y ciclo, con comparación de ejecución contable. Las asignaciones Biofloc siguen sin generar asientos ni modificar la fuente.
