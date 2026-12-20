@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.integrations_biofloc import _validate_source_rows
+from app.api.integrations_biofloc import _record_values, _validate_source_rows
 
 
 def test_validate_source_rows_accepts_empty_complete_snapshot():
@@ -30,3 +30,15 @@ def test_validate_source_rows_rejects_incomplete_or_ambiguous_snapshots(rows):
     with pytest.raises(HTTPException) as exc:
         _validate_source_rows(rows, "gastos")
     assert exc.value.status_code == 502
+
+
+def test_expense_keeps_direct_lot_reference_when_lot_is_missing_from_latest_snapshot():
+    values = _record_values(
+        "gastos",
+        {"id": 701, "lote_id": 999, "estanque_id": 12, "fecha": "2026-12-20", "valor": "150.00"},
+        cycle_by_id={},
+        reference_cycle_by_key={},
+        product_units={},
+    )
+    assert values[1] == "999"
+    assert values[2] == "12"
