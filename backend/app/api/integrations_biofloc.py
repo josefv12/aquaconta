@@ -1008,6 +1008,13 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         # All remote reads are complete before opening the write transaction.
         # The session advisory lock remains held across commits, while this keeps
         # external HTTP latency out of PostgreSQL's transaction lifetime.
+        has_estimated_harvest_column = db.execute(text("""
+            SELECT EXISTS (
+                SELECT 1 FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='production_cycles_mirror'
+                  AND column_name='estimated_harvest_date'
+            )
+        """)).scalar_one()
         for lot in lots:
             source_id = str(lot["id"])
             mirror_id = uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}")
@@ -1024,7 +1031,6 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                     cycle_code=str(lot.get("codigo") or source_id), status=status_name,
                     stocking_date=_as_date(lot.get("fecha_siembra")),
                     closing_date=_as_date(lot.get("fecha_cierre")),
-                    estimated_harvest_date=_as_date(lot.get("fecha_estimada_cosecha")),
                 ))
             else:
                 cycle.source_tank_id = str(lot.get("estanque_id")) if lot.get("estanque_id") is not None else None
@@ -1032,9 +1038,19 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                 cycle.status = status_name
                 cycle.stocking_date = _as_date(lot.get("fecha_siembra"))
                 cycle.closing_date = _as_date(lot.get("fecha_cierre"))
-                cycle.estimated_harvest_date = _as_date(lot.get("fecha_estimada_cosecha"))
                 cycle.synced_at = datetime.now(timezone.utc)
         db.flush()
+        if has_estimated_harvest_column:
+            for lot in lots:
+                db.execute(text("""
+                    UPDATE production_cycles_mirror
+                    SET estimated_harvest_date=:estimated_harvest_date
+                    WHERE business_id=:business_id AND source_cycle_id=:source_cycle_id
+                """), {
+                    "estimated_harvest_date": _as_date(lot.get("fecha_estimada_cosecha")),
+                    "business_id": str(ctx.business_id),
+                    "source_cycle_id": str(lot["id"]),
+                })
 
         reference_cycle_by_key = {}
         for entity_name, ref_type in (("aplicaciones_biofloc", "APLICACION_BIOFLOC"),
@@ -1134,7 +1150,8 @@ def biofloc_cycle_financial(
 ):
     cycle = db.execute(text("""
         SELECT id, source_cycle_id, cycle_code, status, stocking_date, closing_date,
-               estimated_harvest_date, CURRENT_DATE AS today
+               NULLIF(to_jsonb(production_cycles_mirror)->>'estimated_harvest_date','')::date AS estimated_harvest_date,
+               CURRENT_DATE AS today
         FROM production_cycles_mirror
         WHERE business_id=:business_id AND source_cycle_id=:cycle_id
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id}).mappings().first()
