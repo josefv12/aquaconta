@@ -104,6 +104,11 @@ def get_reconciliation(reconciliation_id:UUID,ctx:AuthContext=Depends(get_auth_c
  statement_sum=sum((Decimal(x["amount"]) for x in statement),Decimal("0.00"))
  unmatched_statement=sum(1 for x in statement if x["matched_journal_line_id"] is None)
  unmatched_book=sum(1 for x in book if not x["matched"])
+ book_opening_balance=db.execute(text("""SELECT COALESCE(SUM(l.debit-l.credit),0) FROM journal_entry_lines l
+ JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
+ JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
+ WHERE l.business_id=:business_id AND l.account_id=:account_id AND e.entry_date<:start AND v.status='POSTED'"""),
+ {"business_id":str(ctx.business_id),"account_id":str(rec["account_id"]),"start":rec["period_start"]}).scalar_one()
  book_balance=db.execute(text("""SELECT COALESCE(SUM(l.debit-l.credit),0) FROM journal_entry_lines l
  JOIN journal_entries e ON e.business_id=l.business_id AND e.id=l.journal_entry_id
  JOIN accounting_vouchers v ON v.business_id=e.business_id AND v.id=e.voucher_id
@@ -115,9 +120,11 @@ def get_reconciliation(reconciliation_id:UUID,ctx:AuthContext=Depends(get_auth_c
  "opening_balance":str(rec["opening_balance"]),"closing_balance":str(rec["closing_balance"]),"status":rec["status"],
  "notes":rec["notes"]},"summary":{"statement_line_count":len(statement),"unmatched_statement_lines":unmatched_statement,
  "book_movement_count":len(book),"unmatched_book_movements":unmatched_book,"statement_calculated_closing":str(statement_calculated),
- "statement_difference":str(Decimal(rec["closing_balance"])-statement_calculated),"book_closing_balance":str(book_balance),
+ "statement_difference":str(Decimal(rec["closing_balance"])-statement_calculated),"book_opening_balance":str(book_opening_balance),
+ "opening_balance_difference":str(Decimal(rec["opening_balance"])-Decimal(book_opening_balance)),
+ "book_closing_balance":str(book_balance),
  "book_difference":str(Decimal(rec["closing_balance"])-Decimal(book_balance)),
- "can_complete":unmatched_statement==0 and unmatched_book==0 and statement_calculated==Decimal(rec["closing_balance"]) and Decimal(book_balance)==Decimal(rec["closing_balance"])},
+ "can_complete":unmatched_statement==0 and unmatched_book==0 and Decimal(rec["opening_balance"])==Decimal(book_opening_balance) and statement_calculated==Decimal(rec["closing_balance"]) and Decimal(book_balance)==Decimal(rec["closing_balance"])},
  "statement_lines":[{**dict(x),"id":str(x["id"]),"transaction_date":x["transaction_date"].isoformat(),
  "matched_journal_line_id":str(x["matched_journal_line_id"]) if x["matched_journal_line_id"] else None,
  "amount":str(x["amount"])} for x in statement],
