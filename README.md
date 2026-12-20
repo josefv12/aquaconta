@@ -70,7 +70,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- E2E API y Web ya están LIVE en Render en el commit documental `a216aef` (mismo código funcional `42548e3`); el health check `/api/v1/health` respondió HTTP 200 después del despliegue. La pantalla de ciclos ya tiene prueba Playwright con respuestas BIOFLOC simuladas; falta revisar la pantalla con el espejo real tras la siguiente sincronización.
+- E2E API y Web ya están LIVE en Render en el commit documental `1b5b146` (código funcional `9396b90`); el health check `/api/v1/health` respondió HTTP 200 después del despliegue. La pantalla de ciclos ya tiene prueba Playwright con respuestas BIOFLOC simuladas; falta revisar la pantalla con el espejo real tras la siguiente sincronización.
 - Ejecutar una sincronización normal desde AquaConta después de desplegar el código actualizado. No requiere cambiar credenciales: sirve para inicializar los marcadores de tombstones incorporados después de la última sincronización exitosa y comprobar el estado actual del origen.
 - Completar validación autenticada de los módulos de cartera, cuentas por pagar, préstamos, conciliación y cierre con datos de prueba aislados o movimientos reales autorizados. La base actual no contiene terceros, documentos de cartera, préstamos, conciliaciones ni presupuestos.
 - Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
