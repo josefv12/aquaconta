@@ -818,12 +818,12 @@ def biofloc_cycle_cost_trace(
             "difference": traced_cost - reported,
             "all_issue_movements": totals["movements"],
             "unlinked_issue_movements_global": totals["unlinked_global"],
-            "cycle_trace_complete": totals["unlinked_global"] == 0 and traced_cost == reported,
+            "cycle_trace_complete": traced_cost == reported,
         },
         "harvested_kg": snapshot["harvested_kg"],
         "sold_kg": snapshot["sold_kg"],
         "cost_per_kg": snapshot["cost_per_kg"],
-        "note": "Trazabilidad basada en salidas de inventario; compras permanecen como inventario hasta su consumo. Sin asientos automáticos.",
+        "note": "La conciliación se evalúa para el ciclo consultado. Las salidas sin ciclo se informan por separado y no invalidan la trazabilidad de otro ciclo; compras permanecen como inventario hasta su consumo. Sin asientos automáticos.",
     }
 
 @router.get("/inventory/valuation", summary="Valorización de inventario por promedio ponderado móvil")
@@ -1039,7 +1039,6 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
         for lot in lots:
             source_id = str(lot["id"])
             cycle_by_id[source_id] = str(uuid5(NAMESPACE_URL, f"biofloc:lote:{source_id}"))
-            read_count += 1
 
         conditioning_rows = []
         for lot in lots:
@@ -1132,6 +1131,7 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             for source_row in entities[entity_name]:
                 if source_row.get("id") is not None and source_row.get("lote_id") is not None:
                     reference_cycle_by_key[f"{ref_type}:{source_row['id']}"] = str(source_row["lote_id"])
+        # Count each source row once. Cost snapshots are included in records_written, not records_read.
         for entity, rows in entities.items():
             for row in rows:
                 vals = _record_values(entity, row, cycle_by_id, reference_cycle_by_key, product_units)
