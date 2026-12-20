@@ -15,5 +15,5 @@ CREATE TABLE IF NOT EXISTS voucher_documents (
     CONSTRAINT uq_voucher_documents_object UNIQUE (business_id, object_key),
     CONSTRAINT ck_voucher_documents_size CHECK (size_bytes > 0 AND size_bytes <= 10485760)
 );
-CREATE INDEX IF NOT EXISTS idx_voucher_documents_voucher
+CREATE INDEX IF NOT EXISTS ix_voucher_documents_voucher
     ON voucher_documents(business_id, voucher_id, uploaded_at DESC);
