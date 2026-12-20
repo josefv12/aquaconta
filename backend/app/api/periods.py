@@ -251,11 +251,6 @@ def close_annual_period(
     if datetime.now(ZoneInfo("America/Bogota")).date() <= date(year, 12, 31):
         raise HTTPException(status_code=409, detail="El ejercicio solo puede cerrarse después del 31 de diciembre.")
     try:
-        db.execute(
-            select(AccountingPeriod.id)
-            .where(AccountingPeriod.business_id == ctx.business_id, AccountingPeriod.period_year == year)
-            .with_for_update()
-        ).all()
         periods = db.scalars(
             select(AccountingPeriod)
             .where(AccountingPeriod.business_id == ctx.business_id, AccountingPeriod.period_year == year)
