@@ -56,7 +56,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- Última verificación registrada en este estado: 75 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
+- Última verificación registrada en este estado: 86 pruebas backend aprobadas, auditoría npm aprobada y build frontend exitoso.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
@@ -65,7 +65,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Completar pruebas autenticadas de extremo a extremo con datos autorizados para cartera, conciliación, presupuestos y préstamos.
 - Verificar los informes contra extractos y soportes externos reales.
 - Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
-- Implementar y validar el cierre contable anual y el traslado del resultado del ejercicio a resultados acumulados.
+- Validar el cierre anual con un ejercicio completo y autorizado, incluidos los comprobantes reales, la ecuación contable y el traslado de resultados.
 - Implementar la reclasificación periódica de la porción corriente de obligaciones financieras (vencimientos de los próximos 12 meses) y contrastarla con el mayor.
 - Reforzar el estado de flujo de efectivo para transacciones con múltiples contrapartidas y validar su clasificación contra soportes reales.
 - Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
