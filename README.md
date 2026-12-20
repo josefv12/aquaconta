@@ -83,3 +83,10 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 La API expone `GET /api/v1/financial-loans/current-portion?as_of_date=YYYY-MM-DD` para calcular, por préstamo y cuota, el capital pendiente con vencimiento hasta los próximos doce meses (incluye cuotas vencidas no pagadas). El cálculo descuenta las aplicaciones de capital ya registradas y no permite saldos negativos.
 
 Este endpoint es una consulta auxiliar de presentación: **no crea asientos ni reclasifica el mayor**. La reclasificación contable formal sigue pendiente hasta implementar una cuenta corriente separada, un comprobante trazable e idempotente y su reversión/ajuste en períodos contables abiertos.
+
+### Períodos y cierre anual
+
+- Los usuarios con rol OWNER, ADMIN o ACCOUNTANT pueden crear períodos mensuales faltantes mediante `POST /api/v1/periods` con `year` y `month`. La creación no genera movimientos contables.
+- `GET /api/v1/periods/annual-close-readiness/{year}` valida de forma no destructiva los doce períodos, su estado, los borradores, las cuentas patrimoniales y la existencia de un cierre previo.
+- `POST /api/v1/periods/annual-close/{year}` está restringido a OWNER/ADMIN y solo puede ejecutarse después del 31 de diciembre. Exige enero–noviembre cerrados, diciembre abierto, ausencia de borradores, cuentas 3201/3301 activas, imputables y de naturaleza crédito, y ausencia de saldo previo en 3301. Genera un comprobante CLOSING con fecha 31 de diciembre, cancela las cuentas de resultados, traslada utilidad o pérdida a 3201 y cierra diciembre en una sola transacción.
+- El cierre es idempotente por referencia `CIERRE-ANUAL-{year}`; no actualiza comprobantes históricos ni aplica migraciones automáticamente. Los cierres anuales no se revierten con el flujo ordinario de reversos: cualquier corrección requiere procedimiento contable controlado.
