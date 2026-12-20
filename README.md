@@ -14,12 +14,12 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Autenticación JWT y aislamiento de datos por empresa.
 - Plan de cuentas piscícola y periodos contables.
 - Comprobantes en borrador y contabilización con partida doble.
-- Libro mayor, balance de prueba, estado de resultados, balance general y flujo de efectivo con clasificación preliminar por naturaleza de las contrapartidas; los casos con múltiples contrapartidas requieren revisión.
+- Libro mayor, balance de prueba, estado de resultados, balance general y flujo de efectivo con clasificación explícita por actividad. Los comprobantes mixtos o con cuentas sin clasificar permanecen visibles para revisión; la variación se concilia contra los saldos inicial y final de caja/bancos.
 - Indicadores de liquidez, endeudamiento y rentabilidad, con advertencias cuando faltan datos.
 - Caja y bancos, terceros, adjuntos de comprobantes y movimientos.
 - Cuentas por cobrar y pagar, documentos con vencimiento, abonos parciales e historial de aplicaciones.
 - Conciliación bancaria mediante movimientos del extracto vinculados a líneas del mayor; el cierre exige coincidencia completa de saldos y movimientos, incluido el saldo inicial del extracto contra el mayor al día anterior al período.
-- Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual y aplicación de pagos de capital e intereses contra comprobantes contabilizados. La reclasificación contable de la porción corriente de la deuda sigue pendiente.
+- Obligaciones financieras, tabla de amortización mensual con conversión de tasa efectiva anual a mensual, aplicación de pagos de capital e intereses y cálculo de la porción corriente. La API puede preparar un comprobante borrador de reclasificación entre 2201 y 2103; requiere revisión y contabilización explícita.
 - Reversión controlada de comprobantes contabilizados mediante un nuevo asiento de signo contrario y referencia explícita; se bloquea si el comprobante está vinculado a cartera, préstamos o conciliaciones.
 - Presupuestos por cuenta contable y, opcionalmente, por ciclo productivo; comparación entre planeado y ejecución contabilizada.
 - Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
@@ -35,7 +35,7 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
 ## Migraciones Neon
-Migraciones 001–018 (incluye la versión suplementaria 009a):
+Migraciones 001–024 (incluye la versión suplementaria 009a):
 1. Núcleo contable.
 2. Integridad contable.
 3. Autenticación.
@@ -52,28 +52,25 @@ Migraciones 001–018 (incluye la versión suplementaria 009a):
 14. Obligaciones financieras, amortización y aplicaciones de pagos.
 15. Referencias explícitas y únicas para reversos contables.
 16. Restricción única para impedir reutilizar comprobantes de egreso en aplicaciones de cuotas de préstamos.
-17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.\n18. Metadatos de soportes adjuntos a comprobantes.
+17. Eliminación de la restricción redundante de 016, conservando el índice único equivalente creado en 014.\n18. Metadatos de soportes adjuntos a comprobantes.\n19. Fecha estimada de cosecha del ciclo espejo.\n20. Rate limiting de autenticación compartido mediante PostgreSQL.\n21. Tombstones para registros Biofloc ausentes de snapshots completos.\n22. Metadatos de terceros y referencias externas de comprobantes.\n23. Deduplicación de claves foráneas equivalentes a terceros.\n24. Clasificación explícita de flujo de efectivo y cuenta de obligaciones financieras corrientes 2103.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- CI más reciente verificado antes de los últimos cambios de migración: backend y frontend aprobados; **118 pruebas backend**, auditoría npm y build TypeScript/Vite completados correctamente. Los cambios incluyen pruebas del runner, migraciones reproducibles para terceros y soportes, corrección de signos de cuentas contra en estado de resultados y balance, y controles de permisos/concurrencia.
+- CI de la rama `feature/accounting-foundation`, commit `42548e3`: backend **162 pruebas aprobadas**, compilación correcta; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 2 pruebas Playwright aprobadas.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
 ## Pendientes de validación y entrega
-- Render sigue publicando el commit `7b62749`; la rama ya avanzó más allá de ese SHA. Confirmar el despliegue de la rama actual y comprobar salud de API y web después de cada publicación. El endpoint `/api/v1/health` ahora valida conexión a PostgreSQL; aún falta desplegar y verificar esa comprobación.
-- Completar pruebas autenticadas de extremo a extremo con datos aislados para cartera, conciliación, presupuestos y préstamos; las pruebas unitarias no sustituyen esta validación.
-- Completar pruebas de concurrencia para contabilización/cierre de períodos, sincronización Biofloc y aplicaciones de pagos.
-- Verificar los informes contra extractos y soportes externos reales.
-- Validar el flujo de reversos no vinculados y diseñar el proceso controlado para reversar documentos que tengan aplicaciones auxiliares; hoy esos casos se bloquean para proteger la trazabilidad.
-- Validar el cierre anual con un ejercicio completo y autorizado, incluidos los comprobantes reales, la ecuación contable y el traslado de resultados.
-- Implementar la reclasificación periódica de la porción corriente de obligaciones financieras (vencimientos de los próximos 12 meses) y contrastarla con el mayor.
-- Reforzar el estado de flujo de efectivo para transacciones con múltiples contrapartidas, incorporar conciliación de efectivo inicial/final y validar su clasificación contra soportes reales.
-- Añadir limitación/rate limiting al inicio de sesión y revisar política de intentos fallidos.
-- Revisar controles de presupuestos activos superpuestos y consistencia de saldos presupuestados.
-- Revisar flujos de cierre y control de periodos antes de uso productivo definitivo.
+- Desplegar el HEAD aprobado de la rama de trabajo en el entorno E2E aislado y verificar health check, web y flujos básicos. El último deploy de ese entorno aún corresponde a un commit anterior.
+- Ejecutar una sincronización normal desde AquaConta después de desplegar el código actualizado. No requiere cambiar credenciales: sirve para inicializar los marcadores de tombstones incorporados después de la última sincronización exitosa y comprobar el estado actual del origen.
+- Completar validación autenticada de los módulos de cartera, cuentas por pagar, préstamos, conciliación y cierre con datos de prueba aislados o movimientos reales autorizados. La base actual no contiene terceros, documentos de cartera, préstamos, conciliaciones ni presupuestos.
+- Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
+- Mantener bloqueada la reversión directa de comprobantes vinculados a auxiliares hasta definir un proceso trazable de reversión de esos documentos y sus aplicaciones.
+- Validar el cierre anual con un ejercicio de prueba después del cierre del ejercicio; no ejecutar el cierre 2026 antes del 31 de diciembre.
+- Completar la revisión visual/autenticada de todas las pantallas y permisos; Playwright cubre actualmente login y panel principal, no todos los módulos.
+- Obtener revisión contable profesional de las políticas de reconocimiento, inventario biológico, costo de ventas, flujo de efectivo y cierre anual antes de certificar los estados.
 
 ## Principios
 - AquaConta conserva su propia contabilidad y base de datos.
@@ -87,7 +84,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 La API expone `GET /api/v1/financial-loans/current-portion?as_of_date=YYYY-MM-DD` para calcular, por préstamo y cuota, el capital pendiente con vencimiento hasta los próximos doce meses (incluye cuotas vencidas no pagadas). El cálculo descuenta las aplicaciones de capital ya registradas y no permite saldos negativos.
 
-Este endpoint es una consulta auxiliar de presentación: **no crea asientos ni reclasifica el mayor**. La reclasificación contable formal sigue pendiente hasta implementar una cuenta corriente separada, un comprobante trazable e idempotente y su reversión/ajuste en períodos contables abiertos.
+El endpoint GET es de consulta y conciliación. Además, `POST /api/v1/financial-loans/current-portion/reclassify?as_of_date=YYYY-MM-DD` prepara un comprobante `DRAFT` trazable entre 2201 y 2103, con período abierto, validación de saldos y referencia idempotente. El borrador no se contabiliza automáticamente: debe revisarse y publicarse desde Comprobantes. No hay préstamos reales en la base actual para validar el flujo operativo completo.
 
 ### Períodos y cierre anual
 
