@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, get_auth_context
 from app.db.session import get_db
@@ -154,9 +155,13 @@ def match_statement_line(reconciliation_id:UUID,statement_line_id:UUID,payload:M
  duplicate=db.execute(text("SELECT id FROM bank_statement_lines WHERE business_id=:business_id AND matched_journal_line_id=:line AND id<>:id"),
  {"business_id":str(ctx.business_id),"line":str(payload.journal_entry_line_id),"id":str(statement_line_id)}).first()
  if duplicate: raise HTTPException(status_code=409,detail="Ese movimiento contable ya está conciliado.")
- db.execute(text("UPDATE bank_statement_lines SET matched_journal_line_id=:book WHERE id=:id AND business_id=:business_id"),
- {"book":str(payload.journal_entry_line_id),"id":str(statement_line_id),"business_id":str(ctx.business_id)})
- db.commit()
+ try:
+  db.execute(text("UPDATE bank_statement_lines SET matched_journal_line_id=:book WHERE id=:id AND business_id=:business_id"),
+  {"book":str(payload.journal_entry_line_id),"id":str(statement_line_id),"business_id":str(ctx.business_id)})
+  db.commit()
+ except IntegrityError as exc:
+  db.rollback()
+  raise HTTPException(status_code=409,detail="Ese movimiento contable ya fue conciliado en otro registro.") from exc
  return {"status":"MATCHED","statement_line_id":str(statement_line_id),"journal_entry_line_id":str(payload.journal_entry_line_id)}
 
 @router.post("/{reconciliation_id}/complete",summary="Cerrar conciliación bancaria")
