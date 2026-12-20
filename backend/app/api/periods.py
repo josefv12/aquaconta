@@ -139,7 +139,7 @@ def annual_close_readiness(
             Voucher.business_id == ctx.business_id,
             Voucher.voucher_type == "CLOSING",
             Voucher.external_reference == f"CIERRE-ANUAL-{year}",
-            Voucher.status.in_(["POSTED", "REVERSED"]),
+            Voucher.status != "VOID",
         )
     ) or 0
     result_rows = db.execute(
