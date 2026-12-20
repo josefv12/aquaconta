@@ -76,7 +76,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 - Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
 - Mantener bloqueada la reversión directa de comprobantes vinculados a auxiliares hasta definir un proceso trazable de reversión de esos documentos y sus aplicaciones.
 - Validar el cierre anual con un ejercicio de prueba después del cierre del ejercicio; no ejecutar el cierre 2026 antes del 31 de diciembre.
-- Completar la revisión visual/autenticada de todas las pantallas y permisos; Playwright cubre actualmente login y panel principal, no todos los módulos.
+- Completar la revisión visual/autenticada de todas las pantallas y permisos; Playwright cubre login, panel principal y vista financiera del ciclo con respuestas BIOFLOC simuladas, pero no todos los módulos ni la conexión visual con el espejo real.
 - Obtener revisión contable profesional de las políticas de reconocimiento, inventario biológico, costo de ventas, flujo de efectivo y cierre anual antes de certificar los estados.
 
 ## Principios
