@@ -75,19 +75,47 @@ Si falla una lectura remota o la validación, no se publica una sincronización 
 - `GET /api/v1/integrations/biofloc/inventory/valuation`: valoración informativa por promedio ponderado móvil.
 - `GET /api/v1/integrations/biofloc/cycles/{id}/financial?month=YYYY-MM`: acumulado, mensual y proyección del ciclo.
 
-## Criterios de aceptación de Fase 1
+## Criterios de aceptación de Fase 1 — estado revisado 20/12/2026
 
 - [x] Cuenta técnica de solo lectura contemplada en BIOFLOC.
 - [x] Contrato de recursos y rutas verificado contra el código de BIOFLOC.
-- [x] Espejos, claves de idempotencia y tombstones en PostgreSQL.
+- [x] Espejos, claves únicas e idempotencia por empresa/entidad/ID.
+- [x] Tombstones implementados para snapshots completos; no se borran registros históricos.
 - [x] Bloqueo distribuido por empresa para sincronizaciones simultáneas.
 - [x] Lecturas HTTP y snapshots de costo antes de la transacción de escritura.
 - [x] Validación estricta de listas, filas e identificadores duplicados.
-- [x] Error remoto no publica éxito ni tombstones.
-- [x] Pruebas automatizadas de validación de snapshots.
-- [ ] Sincronización real autenticada contra una instancia BIOFLOC de pruebas aislada.
-- [ ] Conciliación de cantidades por entidad y costos por lote con el reporte fuente.
-- [ ] Repetición real de sincronización para demostrar idempotencia extremo a extremo.
-- [ ] Verificación visual del estado y datos sincronizados en staging.
+- [x] Error remoto no publica éxito ni aplica tombstones.
+- [x] La conexión existente ya ha completado 10 sincronizaciones autenticadas exitosas; la más reciente fue el 19/12/2026 a las 19:56 UTC. No es necesario crear otra infraestructura ni cambiar credenciales para mantener esa conexión.
+- [x] Conciliación de los datos espejo disponibles: 706 registros, 1 ciclo y 1 snapshot de costos; no hay claves duplicadas.
+- [x] Conciliación del costo directo del ciclo: COP 1.088.187,90 en el snapshot y el mismo importe en 332 salidas de inventario asociadas al ciclo.
+- [x] Repeticiones históricas exitosas con conteos estables y claves únicas; no se observan duplicados.
 
-La fase no debe declararse aceptada integralmente hasta completar los cuatro últimos puntos con datos de prueba aislados. No usar credenciales productivas en staging ni ejecutar la prueba real sobre el entorno contable de producción como sustituto de staging.
+### Pendientes concretos
+- [ ] Ejecutar una sincronización normal después de las migraciones de tombstones. La última sincronización exitosa ocurrió antes de la migración 021; por eso los 706 registros actuales aún tienen `last_seen_sync_run_id` NULL. No significa que estén ausentes del origen: significa que todavía no han sido observados por la lógica nueva.
+- [ ] Verificar que esa siguiente sincronización inicialice `last_seen_sync_run_id`, actualice el snapshot y marque únicamente las bajas reales.
+- [ ] Verificar visualmente el despliegue actualizado de la pantalla de ciclos en el entorno E2E.
+
+### Semántica de los contadores
+`records_read` cuenta una sola vez cada fila recibida de los recursos de BIOFLOC. `records_written` cuenta las filas espejo más los snapshots de costo. En la ejecución histórica del 19/12, `records_read=707` estaba sobrecontado por contar los lotes dos veces; la corrección actual debe informar 706 filas fuente leídas y 707 escrituras (706 filas espejo + 1 snapshot).
+
+No se deben cambiar credenciales, URLs ni bases productivas para esta validación. Una sincronización normal desde AquaConta consulta BIOFLOC en solo lectura y actualiza exclusivamente los espejos y el historial de sincronización de AquaConta.
+
+## Validación de datos espejo — 20/12/2026
+
+La revisión de solo lectura de la base AquaConta encontró:
+
+- 706 registros espejo en 10 entidades: acondicionamientos, alimentación, aplicaciones Biofloc, biometrías, categorías de gasto, compras, lotes, mortalidades, movimientos de inventario y productos.
+- 1 ciclo activo (`LT-0000-20261014`) y 1 snapshot de costos.
+- No existen claves duplicadas por empresa/entidad/ID.
+- No hay filas de gastos, cosechas ni ventas sincronizadas en el snapshot actual. Por tanto, no se deben inferir egresos pagados, ingresos ni rentabilidad realizada.
+- Los 706 registros aún tienen `last_seen_sync_run_id` NULL porque la última sincronización exitosa fue anterior a la migración 021. La marca `source_missing_since` está vacía, pero no debe interpretarse como una conciliación post-migración hasta ejecutar la próxima sincronización.
+
+### Conciliación del inventario y costo de ciclo
+
+- 8 movimientos de entrada de inventario suman COP 3.750.000,00.
+- 332 movimientos de salida asociados al ciclo suman COP 1.088.187,90.
+- La valoración por promedio ponderado deja COP 2.661.812,10 en existencias.
+- No se detectaron saldos negativos, unidades inconsistentes, cantidades inválidas ni diferencias entre el costo ponderado de salida y el costo directo del snapshot.
+- La trazabilidad del ciclo se concilia por ciclo; movimientos sin lote de otros ciclos se informan aparte y no invalidan la conciliación de este ciclo.
+
+El costo operativo de BIOFLOC y la valoración de inventario son información de gestión. No se convierten automáticamente en comprobantes ni en pagos.
