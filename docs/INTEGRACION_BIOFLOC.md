@@ -93,7 +93,7 @@ Si falla una lectura remota o la validación, no se publica una sincronización 
 ### Pendientes concretos
 - [ ] Ejecutar una sincronización normal después de las migraciones de tombstones. La última sincronización exitosa ocurrió antes de la migración 021; por eso los 706 registros actuales aún tienen `last_seen_sync_run_id` NULL. No significa que estén ausentes del origen: significa que todavía no han sido observados por la lógica nueva.
 - [ ] Verificar que esa siguiente sincronización inicialice `last_seen_sync_run_id`, actualice el snapshot y marque únicamente las bajas reales.
-- [ ] Verificar visualmente el despliegue actualizado de la pantalla de ciclos en el entorno E2E.
+- [ ] Verificar visualmente con sesión autenticada la pantalla de ciclos y sus datos en el entorno E2E. La API y la Web E2E ya están LIVE; `/api/v1/health` respondió HTTP 200 después del despliegue. El entorno E2E no tiene credenciales Biofloc propias y no se utilizó para sincronizar.
 
 ### Semántica de los contadores
 `records_read` cuenta una sola vez cada fila recibida de los recursos de BIOFLOC. `records_written` cuenta las filas espejo más los snapshots de costo. En la ejecución histórica del 19/12, `records_read=707` estaba sobrecontado por contar los lotes dos veces; la corrección actual debe informar 706 filas fuente leídas y 707 escrituras (706 filas espejo + 1 snapshot).
