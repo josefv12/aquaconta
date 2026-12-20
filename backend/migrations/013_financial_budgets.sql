@@ -13,9 +13,10 @@ CREATE TABLE IF NOT EXISTS financial_budget_lines (
  budget_id UUID NOT NULL, account_id UUID NOT NULL, production_cycle_id UUID,
  planned_amount NUMERIC(18,2) NOT NULL CHECK(planned_amount>0),
  notes VARCHAR(500), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
- UNIQUE(business_id,id), UNIQUE(business_id,budget_id,account_id,production_cycle_id),
+ UNIQUE(business_id,id),
  FOREIGN KEY(business_id,budget_id) REFERENCES financial_budgets(business_id,id),
  FOREIGN KEY(business_id,account_id) REFERENCES chart_of_accounts(business_id,id),
  FOREIGN KEY(business_id,production_cycle_id) REFERENCES production_cycles_mirror(business_id,id)
 );
 CREATE INDEX IF NOT EXISTS idx_financial_budget_lines_budget ON financial_budget_lines(business_id,budget_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_financial_budget_line_scope ON financial_budget_lines(business_id,budget_id,account_id,COALESCE(production_cycle_id,'00000000-0000-0000-0000-000000000000'::uuid));

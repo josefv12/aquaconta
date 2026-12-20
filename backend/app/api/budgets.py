@@ -31,6 +31,9 @@ class BudgetLineCreate(BaseModel):
 class BudgetStatusUpdate(BaseModel):
  status:Literal["ACTIVE","CLOSED"]
 
+def budget_variance(planned:Decimal,actual:Decimal,account_type:str)->Decimal:
+ return actual-planned if account_type=="REVENUE" else planned-actual
+
 def _write(ctx:AuthContext):
  if ctx.role not in WRITE_ROLES:raise HTTPException(status_code=403,detail="No tienes permisos para modificar presupuestos.")
 
@@ -81,7 +84,7 @@ def get_budget(budget_id:UUID,ctx:AuthContext=Depends(get_auth_context),db:Sessi
   actual=Decimal(x["actual_signed"])
   if x["account_type"] in {"REVENUE","LIABILITY","EQUITY"}:actual=-actual
   planned=Decimal(x["planned_amount"])
-  items.append({"id":str(x["id"]),"account_id":str(x["account_id"]),"account_code":x["account_code"],"account_name":x["account_name"],"account_type":x["account_type"],"production_cycle_id":str(x["production_cycle_id"]) if x["production_cycle_id"] else None,"cycle_code":x["cycle_code"],"planned_amount":str(planned),"actual_amount":str(actual),"variance":str(planned-actual),"execution_percent":str((actual/planned*100).quantize(Decimal("0.01"))),"notes":x["notes"]})
+  items.append({"id":str(x["id"]),"account_id":str(x["account_id"]),"account_code":x["account_code"],"account_name":x["account_name"],"account_type":x["account_type"],"production_cycle_id":str(x["production_cycle_id"]) if x["production_cycle_id"] else None,"cycle_code":x["cycle_code"],"planned_amount":str(planned),"actual_amount":str(actual),"variance":str(budget_variance(planned,actual,x["account_type"])),"execution_percent":str((actual/planned*100).quantize(Decimal("0.01"))),"notes":x["notes"]})
  return {"budget":{"id":str(b["id"]),"name":b["name"],"period_start":b["period_start"].isoformat(),"period_end":b["period_end"].isoformat(),"status":b["status"],"notes":b["notes"]},"lines":items,"planned_total":str(sum((Decimal(x["planned_amount"]) for x in items),Decimal("0.00"))),"actual_total":str(sum((Decimal(x["actual_amount"]) for x in items),Decimal("0.00"))),"variance_total":str(sum((Decimal(x["variance"]) for x in items),Decimal("0.00")))}
 
 @router.post("/{budget_id}/lines",status_code=status.HTTP_201_CREATED,summary="Agregar rubro a presupuesto")
