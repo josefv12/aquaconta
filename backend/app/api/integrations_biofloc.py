@@ -114,6 +114,29 @@ def _as_date(value):
         return None
 
 
+def annotate_biometry_quality(biometry_history: list[dict], minimum_weight_ratio: Decimal = Decimal("0.20")) -> list[dict]:
+    """Flag implausible downward jumps and return only measurements usable in diagnostics.
+
+    Original rows are retained and flagged; a flagged value never becomes the
+    baseline for judging later measurements, nor is it used for biomass/FCA.
+    """
+    valid: list[dict] = []
+    previous_valid_weight: Decimal | None = None
+    for item in biometry_history:
+        weight = item.get("average_weight_g")
+        item["quality_flag"] = None
+        if weight is None:
+            item["quality_flag"] = "PESO_NO_CALCULABLE"
+            continue
+        weight = Decimal(str(weight))
+        if previous_valid_weight is not None and weight < previous_valid_weight * minimum_weight_ratio:
+            item["quality_flag"] = "POSIBLE_ERROR_DE_DIGITACION"
+            continue
+        valid.append(item)
+        previous_valid_weight = weight
+    return valid
+
+
 def _seeded_fish_count(lot_payload: dict) -> int:
     """Prefer the actual seeded count, including an explicit zero."""
     value = lot_payload.get("cantidad_sembrada")
@@ -621,15 +644,7 @@ def biofloc_cycle_history(
             "sample_count": count, "sample_total_g": total,
             "average_weight_g": avg,
         })
-    previous_valid_weight = None
-    for item in biometric_history:
-        current_weight = item["average_weight_g"]
-        item["quality_flag"] = None
-        if current_weight is not None and previous_valid_weight is not None and current_weight < previous_valid_weight * Decimal("0.20"):
-            item["quality_flag"] = "POSIBLE_ERROR_DE_DIGITACION"
-        if current_weight is not None:
-            if previous_valid_weight is None or current_weight >= previous_valid_weight * Decimal("0.20"):
-                previous_valid_weight = current_weight
+    valid_biometrics = annotate_biometry_quality(biometric_history)
     daily = {}
     for row in feed_rows:
         day = str(row["event_date"])
@@ -672,16 +687,7 @@ def biofloc_cycle_history(
     elapsed_weeks = min(20, max(actual_weekly.keys(), default=0))
     initial_weight_g = Decimal(str(lot_payload.get("peso_inicial_promedio_g") or 0))
     initial_biomass_kg = stocked * initial_weight_g / Decimal("1000")
-    valid_biometrics = []
-    prior_weight = None
-    for item in biometric_history:
-        weight = item["average_weight_g"]
-        if weight is None:
-            continue
-        if prior_weight is not None and weight < prior_weight * Decimal("0.20"):
-            continue
-        valid_biometrics.append(item)
-        prior_weight = weight
+    # Use exactly the same validated series for latest weight and mortality estimates.
     latest_valid = valid_biometrics[-1] if valid_biometrics else None
     latest_valid_weight = latest_valid["average_weight_g"] if latest_valid else None
     mortality_rows = db.execute(text("""
