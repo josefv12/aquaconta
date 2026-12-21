@@ -326,7 +326,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             client, headers, period_id, today, accounts,
             [("2201", principal_remaining, "0", "Saldo capital"),
              ("5301", interest_remaining, "0", "Saldo interés"),
-             ("1102", "0", total_payment, "Pago banco")],
+             ("1102", "0", str((Decimal(principal_remaining) + Decimal(interest_remaining)).quantize(Decimal("0.01"))), "Pago banco")],
             "Pago saldo primera cuota E2E", "PAYMENT", lender_id,
         )
         loan_payment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
