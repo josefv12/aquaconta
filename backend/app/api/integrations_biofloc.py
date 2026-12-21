@@ -1,3 +1,4 @@
+import calendar
 import json
 import urllib.error
 import urllib.request
@@ -18,7 +19,7 @@ from app.models.accounting import ProductionCycleMirror
 router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
 WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT", "INTEGRATION_OPERATOR"}
 ALLOCATION_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
-AQUACONTA_TARGET_CYCLE_WEEKS = 20
+AQUACONTA_TARGET_CYCLE_MONTHS = 6
 
 
 def _require_write(ctx: AuthContext) -> None:
@@ -148,19 +149,37 @@ def _seeded_fish_count(lot_payload: dict) -> int:
         return 0
 
 
+def add_calendar_months(value: date, months: int) -> date:
+    """Add calendar months, clamping the day to the target month's last day."""
+    month_index = value.month - 1 + months
+    year = value.year + month_index // 12
+    month = month_index % 12 + 1
+    day = min(value.day, calendar.monthrange(year, month)[1])
+    return date(year, month, day)
+
+
+def missing_dates_in_range(start_date: date, end_date: date, recorded_dates: set[date]) -> list[date]:
+    """Dates without source feeding events within the observed feeding interval."""
+    if end_date < start_date:
+        return []
+    return [start_date + timedelta(days=offset)
+            for offset in range((end_date - start_date).days + 1)
+            if start_date + timedelta(days=offset) not in recorded_dates]
+
+
 def cycle_harvest_target_date(
     stocking_date: date | None,
     actual_closing_date: date | None,
     source_estimated_harvest_date: date | None = None,
 ) -> date | None:
-    """Prefer the source's estimate; use the 20-week target only as a fallback."""
+    """Prefer actual close, then source estimate, then six calendar months."""
     if actual_closing_date is not None:
         return actual_closing_date
     if source_estimated_harvest_date is not None:
         return source_estimated_harvest_date
     if stocking_date is None:
         return None
-    return stocking_date + timedelta(weeks=AQUACONTA_TARGET_CYCLE_WEEKS)
+    return add_calendar_months(stocking_date, AQUACONTA_TARGET_CYCLE_MONTHS)
 
 
 def _accounting_cost_per_kg_sold(cost_of_sales: Decimal, sold_kg: Decimal) -> Decimal | None:
@@ -660,6 +679,7 @@ def biofloc_cycle_history(
     feed_dates = sorted({row["event_date"] for row in feed_rows if row["event_date"] is not None})
     feed_days = len(feed_dates)
     feed_date_span = (feed_dates[-1] - feed_dates[0]).days + 1 if len(feed_dates) >= 2 else feed_days
+    missing_feed_dates = missing_dates_in_range(feed_dates[0], feed_dates[-1], set(feed_dates)) if feed_dates else []
     cumulative_feed_cost = Decimal("0")
     cumulative_biofloc_cost = Decimal("0")
     for item in daily_series:
@@ -782,9 +802,10 @@ def biofloc_cycle_history(
             "mortality_biomass_estimates": mortality_estimates,
             "estimated_biomass_gain_kg": biomass_gain_kg,
             "apparent_fca": apparent_fca,
+            "apparent_fca_status": "INCOMPLETE_FEED_RECORDS" if missing_feed_dates else "PROVISIONAL",
             "average_daily_gain_g": average_daily_gain_g,
             "elapsed_days_since_stocking": elapsed_days,
-            "interpretation": "FCA aparente ajustada con biomasa de mortalidad estimada mediante la biometría temporalmente más cercana. Las estimaciones basadas en biometrías posteriores son retrospectivas; no equivalen a pesajes reales. No es FCA técnica definitiva y requiere validar alimentación, biomasa de cosecha y alimento de mantenimiento.",
+            "interpretation": "FCA aparente = alimento registrado / (biomasa viva actual + biomasa retirada estimada por mortalidad + biomasa cosechada - biomasa inicial). La biomasa de mortalidad usa la biometría válida más cercana y puede ser retrospectiva; no equivale a pesaje real. El indicador queda INCOMPLETO si hay días sin registro de alimentación y no se presenta como FCA técnica definitiva.",
         },
         "daily_operational_history": daily_series,
         "totals": {
@@ -794,7 +815,10 @@ def biofloc_cycle_history(
             "feed_cost": sum((Decimal(str(x["amount"] or 0)) for x in feed_rows),Decimal("0")),
             "feed_days_with_records": feed_days,
             "feed_date_span_days": feed_date_span,
-            "days_without_feed_record": max(0, feed_date_span - feed_days),
+            "days_without_feed_record": len(missing_feed_dates),
+            "missing_feed_dates": [day.isoformat() for day in missing_feed_dates],
+            "feed_record_coverage_percent": (Decimal(feed_days) / Decimal(feed_date_span) * Decimal("100")).quantize(Decimal("0.01")) if feed_date_span else None,
+            "feed_events_on_multi_event_days": sum(1 for item in daily_series if item["feeding_events"] > 1),
             "biofloc_input_cost": sum((Decimal(str(x["amount"] or 0)) for x in biofloc_issue_rows),Decimal("0")),
         },
         "data_quality": {
