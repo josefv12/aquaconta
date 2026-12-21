@@ -280,6 +280,7 @@ function CycleFinancialOverview({token}:{token:string}) {
   const [cycleId,setCycleId]=useState('')
   const [month,setMonth]=useState(()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')})
   const [view,setView]=useState<CycleFinancialView|null>(null)
+  const [production,setProduction]=useState<BioflocProduction|null>(null)
   const [loading,setLoading]=useState(true)
   const [error,setError]=useState('')
   async function loadCycles(){
@@ -304,7 +305,11 @@ function CycleFinancialOverview({token}:{token:string}) {
       const body=await response.json()
       if(!response.ok)throw new Error(body.detail||'No fue posible consultar las finanzas del ciclo.')
       setView(body as CycleFinancialView)
-    }catch(e){setError(e instanceof Error?e.message:'Error consultando finanzas del ciclo.');setView(null)}
+      const productionResponse=await fetch(API_URL+'/integrations/biofloc/cycles/'+encodeURIComponent(id)+'/production',{headers:{Authorization:'Bearer '+token}})
+      const productionBody=await productionResponse.json()
+      if(productionResponse.ok)setProduction(productionBody as BioflocProduction)
+      else setProduction(null)
+    }catch(e){setError(e instanceof Error?e.message:'Error consultando finanzas del ciclo.');setView(null);setProduction(null)}
     finally{setLoading(false)}
   }
   useEffect(()=>{void loadCycles()},[token])
@@ -317,7 +322,7 @@ function CycleFinancialOverview({token}:{token:string}) {
     </div>
     {error&&<div className="login-error account-alert">{error}</div>}
     {loading?<div className="table-empty">Calculando perspectivas financieras…</div>:!view?<div className="empty-state"><b>No hay ciclos disponibles</b><span>Sincroniza Biofloc para consultar la información financiera por ciclo.</span></div>:<>
-      <CyclePricingScenarios view={view}/>
+      <CyclePricingScenarios view={view} liveBiomassKg={production?.estimated_live_biomass_kg||null}/>
       <div className="metric-grid">
         <Metric title="Costo operativo acumulado" value={money.format(Number(view.accumulated.biofloc_direct_cost))} icon={<Package/>} note="Costo directo informado por Biofloc" tone="blue"/>
         <Metric title="Costos contables acumulados" value={money.format(Number(view.accumulated.accounting_posted_cost))} icon={<BookOpen/>} note="Comprobantes contabilizados y vinculados" tone="orange"/>
@@ -371,10 +376,10 @@ function CycleFinancialOverview({token}:{token:string}) {
 }
 
 
-function CyclePricingScenarios({view}:{view:CycleFinancialView}) {
-  const [plannedKg,setPlannedKg]=useState(view.accumulated.harvested_kg||'')
+function CyclePricingScenarios({view,liveBiomassKg}:{view:CycleFinancialView;liveBiomassKg:string|null}) {
+  const [plannedKg,setPlannedKg]=useState(view.accumulated.harvested_kg||liveBiomassKg||'')
   const [price,setPrice]=useState('10000')
-  useEffect(()=>setPlannedKg(view.accumulated.harvested_kg||''),[view.cycle.source_cycle_id,view.accumulated.harvested_kg])
+  useEffect(()=>setPlannedKg(view.accumulated.harvested_kg||liveBiomassKg||''),[view.cycle.source_cycle_id,view.accumulated.harvested_kg,liveBiomassKg])
   const kg=Math.max(0,Number(plannedKg)||0)
   const operationalCost=Number(view.accumulated.biofloc_direct_cost||0)+Number(view.accumulated.allocated_biofloc_expenses||0)
   const remaining=Number(view.projected.active_cycle_budget_remaining||0)
@@ -401,7 +406,7 @@ function CyclePricingScenarios({view}:{view:CycleFinancialView}) {
       <Metric title="Rentabilidad sobre costo" value={roi===null?'No calculable':roi.toLocaleString('es-CO',{maximumFractionDigits:2})+'%'} icon={<Activity/>} note="Utilidad simulada ÷ costo considerado" tone="blue"/>
     </div>
     <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Precio COP/kg</th><th>Ingreso estimado</th><th>Utilidad / pérdida</th><th>Margen</th><th>Punto de equilibrio</th></tr></thead><tbody>{prices.map(p=>{const sales=kg*p,net=sales-estimatedTotal;return <tr key={p}><td>{money.format(p)}</td><td>{kg>0?money.format(sales):'Ingresa kg'}</td><td>{kg>0?money.format(net):'—'}</td><td>{kg>0&&sales>0?(net/sales*100).toLocaleString('es-CO',{maximumFractionDigits:2})+'%':'—'}</td><td>{breakEven===null?'—':breakEven<=p?'Alcanzado':'No alcanzado'}</td></tr>})}</tbody></table></div>
-    <p className="cash-note">El punto de equilibrio en kg se calcula como costo considerado ÷ precio seleccionado: {kg>0&&salePrice>0?Math.ceil(estimatedTotal/salePrice).toLocaleString('es-CO')+' kg':'ingresa kg y precio'}. La simulación no es una venta contabilizada ni una utilidad realizada. El costo futuro solo se incorpora cuando el presupuesto activo cubre continuamente hasta la cosecha.</p>
+    <p className="cash-note">El volumen se precarga con biomasa viva estimada cuando no hay kg cosechados; es una referencia editable, no una venta confirmada. El punto de equilibrio en kg se calcula como costo considerado ÷ precio seleccionado: {kg>0&&salePrice>0?Math.ceil(estimatedTotal/salePrice).toLocaleString('es-CO')+' kg':'ingresa kg y precio'}. La simulación no es una venta contabilizada ni una utilidad realizada. El costo futuro solo se incorpora cuando el presupuesto activo cubre continuamente hasta la cosecha.</p>
   </section>
 }
 
