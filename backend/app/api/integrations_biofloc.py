@@ -26,6 +26,11 @@ def _require_write(ctx: AuthContext) -> None:
         raise HTTPException(status_code=403, detail="No tienes permisos para modificar la integración o distribuir gastos.")
 
 
+def _require_allocation(ctx: AuthContext) -> None:
+    if ctx.role not in ALLOCATION_ROLES:
+        raise HTTPException(status_code=403, detail="No tienes permisos para distribuir gastos.")
+
+
 def _request_json(path: str, token: str | None = None, body: dict | None = None) -> object:
     base = (settings.biofloc_base_url or "").rstrip("/")
     if not base:
@@ -1042,7 +1047,7 @@ def biofloc_inventory_kardex(
 
 @router.post("/sync", summary="Sincronizar datos operativos de Biofloc")
 def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    _require_allocation(ctx)
+    _require_write(ctx)
     run_id = db.execute(text("""
         INSERT INTO integration_sync_runs(business_id,source_system,sync_type,status)
         VALUES (:business_id,'BIOFLOC','FULL_READ_ONLY','RUNNING') RETURNING id
