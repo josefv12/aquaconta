@@ -73,3 +73,37 @@ def test_missing_feed_dates_are_reported_only_inside_observed_interval():
 
     recorded = {date(2026, 11, 27), date(2026, 11, 29), date(2026, 11, 30)}
     assert missing_dates_in_range(date(2026, 11, 27), date(2026, 11, 30), recorded) == [date(2026, 11, 28)]
+
+
+def test_zero_weight_is_not_a_valid_biometric_baseline():
+    rows = [
+        {"id": "1", "average_weight_g": Decimal("0")},
+        {"id": "2", "average_weight_g": Decimal("3.1")},
+    ]
+
+    valid = annotate_biometry_quality(rows)
+
+    assert [row["id"] for row in valid] == ["2"]
+    assert rows[0]["quality_flag"] == "PESO_NO_CALCULABLE"
+
+
+def test_real_cycle_sequence_flags_only_the_decimal_shift_record():
+    rows = [
+        {"id": "3", "average_weight_g": Decimal("3.1")},
+        {"id": "4", "average_weight_g": Decimal("6")},
+        {"id": "5", "average_weight_g": Decimal("12")},
+        {"id": "6", "average_weight_g": Decimal("12")},
+        {"id": "7", "average_weight_g": Decimal("23")},
+        {"id": "8", "average_weight_g": Decimal("27")},
+        {"id": "9", "average_weight_g": Decimal("73")},
+        {"id": "10", "average_weight_g": Decimal("83")},
+        {"id": "11", "average_weight_g": Decimal("90")},
+        {"id": "12", "average_weight_g": Decimal("0.11")},
+        {"id": "13", "average_weight_g": Decimal("110")},
+        {"id": "14", "average_weight_g": Decimal("130")},
+    ]
+
+    valid = annotate_biometry_quality(rows)
+
+    assert [row["id"] for row in valid] == ["3", "4", "5", "6", "7", "8", "9", "10", "11", "13", "14"]
+    assert rows[9]["quality_flag"] == "POSIBLE_ERROR_DE_DIGITACION"
