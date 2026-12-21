@@ -232,3 +232,45 @@ Se completó una ampliación del recorrido financiero por ciclo:
 Commits de esta ampliación: `99ac6a16`, `3418c8ed`, `580898be`, `41bc0c2b`, `94d2b075`, `5a5d01e4`.
 
 GitHub Actions run #1057 y #1058 (commit `41bc0c2b`) finalizaron con backend y frontend SUCCESS. La validación de la última ampliación de precarga de biomasa está en curso; no se declara todavía aprobada hasta que termine CI.
+
+
+## 13. Addendum de estado real de producción y verificación — 21/12/2026
+
+Este addendum sustituye las afirmaciones anteriores de las secciones 1, 2, 8, 9, 11 y 12 cuando contradigan los hechos posteriores aquí registrados.
+
+### Repositorio y liberación
+- PR #1 fue fusionado en `main` el 21/12/2026 a las 15:22 UTC; merge commit `8e85a9cecb1dbbe4b9e432f12afa64bb88f0d261`.
+- La rama de operación de Render continúa siendo `feature/accounting-foundation`. Su HEAD validado en GitHub es `26e4c8b44276a463c2e3f8b5c7f6bc0d415b51a6`.
+- Desde el HEAD que se fusionó en PR #1 hay 24 commits posteriores en la rama de operación. La comparación con `main` muestra historia divergente (la fusión previa no preservó una ascendencia común utilizable para abrir un PR incremental limpio). No se abrió un PR duplicado ni se fusionaron esos cambios automáticamente.
+- GitHub Actions #1110 (ID `50871348211`), commit `26e4c8b`: backend y frontend SUCCESS. Backend: compileall, migraciones y suite pytest con PostgreSQL efímero aprobados. Frontend: npm audit, build y Playwright smoke tests aprobados.
+- El cambio separó `estimate_mortality_biomass` como función comprobable y agregó pruebas de peso de referencia, selección de la medición más cercana, desempate conservador a favor de la referencia anterior, fallback al peso inicial y evento sin fecha/peso calculable.
+
+### Estado de Render: no confundir GitHub con producción
+- API productiva `aquaconta-api`: servicio `srv-dchdatuk1f9s73a1ia6g`, rama `feature/accounting-foundation`, autoDeploy `yes`, último deploy observado LIVE `dep-dckmn6rl550s73d76uh0`, commit `dfecc3da109272214114e2a257e424112cb251bb`.
+- Web productiva `aquaconta-web`: servicio `srv-dchikdmq1p3s73clst30`, último deploy observado LIVE `dep-dckmn79ksfps73eqo6tg`, commit `dfecc3da109272214114e2a257e424112cb251bb`.
+- Después del push de `26e4c8b`, Render todavía no registraba un deploy nuevo ni eventos de despliegue posteriores. Por tanto, el refactor/test está validado en GitHub, pero no se declara publicado en Render hasta comprobar un deploy LIVE con ese commit. No se forzó un deploy manual porque el servicio declara autoDeploy por commit.
+
+### Datos operativos observados en Neon — solo lectura
+Base `aquaconta`, rama principal `br-hidden-hall-awx34z68`; los conteos y cálculos de esta sección proceden de consultas SELECT, sin escritura de datos.
+- Espejo BIOFLOC: 706 filas en total; 12 biometrías, 3 mortalidades, 67 alimentaciones y 1 lote.
+- Lote fuente 2: 1.100 peces sembrados, fecha de siembra 14/10/2026 y peso inicial promedio 1,0 g.
+- Alimentación: 67 eventos, 66 días con registro entre 15/10 y 19/12/2026, total 101,039 kg; no hay días ausentes dentro del intervalo observado.
+- Mortalidad: 3 eventos y 41 peces (20 el 15/10, 11 el 16/10 y 10 el 20/10). No hay cosechas registradas.
+- La biometría del 10/12 con 1,1 g de peso total para 10 peces (0,11 g/pez) se marca como posible error de digitación; permanece en el historial fuente, pero se excluye de referencias de biomasa/FCA. La biometría válida más reciente es 1.300 g/10 peces = 130 g/pez, registrada el 16/12.
+- La regla vigente estima la mortalidad con la referencia válida más cercana entre biometrías y peso inicial del lote. Resultado por evento: 20 peces × 1,0 g = 0,020 kg (referencia inicial 14/10); 11 × 1,0 g = 0,011 kg (14/10); 10 × 3,1 g = 0,031 kg (biometría 21/10, posterior en 1 día). Biomasa retirada estimada total: 0,062 kg.
+- Población viva estimada: 1.059 peces. Biomasa viva estimada: 137,670 kg. Biomasa inicial: 1,100 kg. Ganancia estimada ajustada: 136,632 kg. FCA aparente: 101,039 / 136,632 = 0,7395 (≈ 0,74).
+- El indicador sigue siendo PROVISIONAL: el peso retirado por mortalidad es estimado, no pesaje directo, y aún no hay cosecha registrada. No se presentan estos valores como FCA técnica definitiva ni como inventario biológico contable certificado.
+- Corrección metodológica: el cálculo manual previo de 0,1271 kg usaba solo la biometría de 21/10 para las tres mortalidades; al aplicar la regla efectiva del código, que también considera el peso inicial de 1,0 g del 14/10, la estimación correcta con esa regla es 0,062 kg.
+
+### BIOFLOC ERP — publicación del tooltip
+- Vercel producción: deploy `dpl_BW56jbnbtfYXrGzedfSBwb2ETUH7`, estado READY, commit `ab8f5a63a8eb2c0b50ea2151f17451d61cb0f279`.
+- La URL principal respondió HTTP 200; no se encontraron errores de runtime de Vercel en la ventana consultada de siete días.
+- El log de instalación de Vercel informó 5 vulnerabilidades de dependencias (2 moderadas, 2 altas, 1 crítica). Este hallazgo requiere revisión específica de dependencias; no se debe marcar como resuelto solo porque el despliegue haya terminado READY.
+
+### Pendientes reales que permanecen
+1. Confirmar que Render publique `26e4c8b` en API y web productivas y volver a consultar salud/logs después de ese despliegue.
+2. La validación visual autenticada del ciclo con datos reales sigue pendiente en E2E: no hay credenciales técnicas independientes para un BIOFLOC staging. No se copian secretos productivos a E2E.
+3. La aceptación contable especializada (inventario biológico, producción en proceso, cosecha, costo de ventas, activos/depreciación y financiación) sigue requiriendo revisión profesional.
+4. Revisar y resolver las cinco vulnerabilidades de dependencias notificadas en el build de Vercel de BIOFLOC ERP.
+
+No se modificó BIOFLOC ERP, no se alteraron filas fuente ni datos contables/productivos en Neon durante estas verificaciones.
