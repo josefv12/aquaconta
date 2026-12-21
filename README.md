@@ -75,21 +75,23 @@ Migraciones 001–024 (incluye la versión suplementaria 009a):
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
-## Calidad
-- GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- CI de la rama `feature/accounting-foundation`, commit funcional `9396b90`: backend **163 pruebas aprobadas**, compilación correcta; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 3 pruebas Playwright aprobadas.
-- No se deben crear datos de prueba en la base productiva.
-- Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
+## Calidad y estado de aceptación (21/12/2026)
 
-## Pendientes de validación y entrega
-- E2E API y Web ya están LIVE en Render en el commit documental `1b5b146` (código funcional `9396b90`); el health check `/api/v1/health` respondió HTTP 200 después del despliegue. La pantalla de ciclos ya tiene prueba Playwright con respuestas BIOFLOC simuladas; falta revisar la pantalla con el espejo real tras la siguiente sincronización.
-- Ejecutar una sincronización normal desde AquaConta después de desplegar el código actualizado. No requiere cambiar credenciales: sirve para inicializar los marcadores de tombstones incorporados después de la última sincronización exitosa y comprobar el estado actual del origen.
-- Completar validación autenticada de los módulos de cartera, cuentas por pagar, préstamos, conciliación y cierre con datos de prueba aislados o movimientos reales autorizados. La base actual no contiene terceros, documentos de cartera, préstamos, conciliaciones ni presupuestos.
-- Validar el flujo de efectivo con extractos bancarios reales o fixtures completos, especialmente operaciones mixtas y cuentas sin clasificación.
-- Mantener bloqueada la reversión directa de comprobantes vinculados a auxiliares hasta definir un proceso trazable de reversión de esos documentos y sus aplicaciones.
-- El cierre anual histórico de 2025 ya se valida en E2E; no ejecutar el cierre real de 2026 antes del 31 de diciembre y de completar la revisión de sus saldos.
-- Completar la revisión visual/autenticada de todas las pantallas y permisos; Playwright cubre login, panel principal y vista financiera del ciclo con respuestas BIOFLOC simuladas, pero no todos los módulos ni la conexión visual con el espejo real.
-- Obtener revisión contable profesional de las políticas de reconocimiento, inventario biológico, costo de ventas, flujo de efectivo y cierre anual antes de certificar los estados.
+- Última ejecución CI de producción: GitHub Actions #1063, commit `cf9d945a0a68eb68caf4af2704239bd449b6b329`, estado SUCCESS.
+- Backend: compilación correcta y **169 pruebas aprobadas** sobre PostgreSQL efímero con migraciones aplicadas.
+- Frontend: `npm audit`, build TypeScript/Vite y pruebas de navegador Playwright aprobados.
+- Render producción: API y Web en estado LIVE sobre el commit `cf9d945a0a68eb68caf4af2704239bd449b6b329`.
+- Neon producción: migraciones 001–024; 706 registros operativos espejo en 10 entidades, 1 ciclo y 1 snapshot de costos; 0 duplicados observados y 0 tombstones activos.
+- Las ejecuciones de sincronización recientes reportan 707 registros escritos: 706 filas espejo más 1 snapshot de costos. Por tanto, no es una pérdida de registro; `records_written` cuenta ambas clases de escritura y `records_read` solo filas fuente.
+- Las pruebas de navegador actuales son smoke/E2E con fixtures simulados para la integración BIOFLOC. No equivalen a una prueba autenticada de todos los módulos en producción.
+
+## Validaciones operativas que no se pueden certificar con los datos actuales
+
+- La base productiva no contiene documentos de cartera, préstamos, conciliaciones ni presupuestos; esos flujos cuentan con cobertura automatizada en CI, pero no se han validado con operaciones reales del negocio.
+- El espejo actual contiene 706 filas operativas en: acondicionamientos, alimentación, aplicaciones Biofloc, biometrías, categorías de gasto, compras, lotes, mortalidades, movimientos de inventario y productos. Las entidades `gastos`, `cosechas` y `ventas` no aparecen en el espejo actual; no se puede certificar su sincronización efectiva hasta que existan registros fuente o una prueba controlada con datos válidos.
+- No se ejecutan transacciones ficticias en la base productiva para aparentar validación. Los flujos contables y financieros se prueban en PostgreSQL efímero de CI.
+- La certificación de políticas contables piscícolas (inventario biológico, reconocimiento de ingresos, costo de ventas, flujo de efectivo y cierre anual) requiere revisión de un contador competente. La aplicación no sustituye ese dictamen.
+- No ejecutar el cierre real de 2026 antes de finalizar el ejercicio y revisar sus saldos.
 
 ## Principios
 - AquaConta conserva su propia contabilidad y base de datos.
