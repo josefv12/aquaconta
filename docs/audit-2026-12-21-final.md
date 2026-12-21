@@ -202,3 +202,16 @@ La prueba autenticada real requiere una cuenta técnica de Biofloc staging indep
 ### Liberación
 
 El PR #1 se marcó como Ready for review, ya no está en Draft. Se mantiene sin fusionar hasta completar el recorrido autenticado de staging y confirmar la aceptación funcional. Los servicios productivos permanecen sin cambios; no se ha desplegado este commit en producción.
+
+
+## 12. Diagnóstico por entidad y despliegue E2E de la última corrección — 21/12/2026
+
+Se amplió la barrera de integridad para identificar el recurso fuente que pudiera perder registros:
+
+- El backend compara recuentos leídos y escritos por cada entidad y devuelve el detalle del recurso y su diferencia si la sincronización no cuadra.
+- Se añadieron pruebas para los escenarios de coincidencia y de pérdida de una fila en una entidad.
+- Commits: `c363d2e8b090a63b4ea15f0277608d8f981904a1` y `607cc0b64d9dd85d3697e893e356456a4ae24a05`.
+- GitHub Actions #1047 (ID `50812742881`) y #1048 (ID `50812747832`): frontend y backend SUCCESS; compilación, migraciones, pytest, npm audit, build y Playwright aprobados.
+- Render E2E API deploy `dep-dckin9l6e07s73875r30` y web deploy `dep-dckina40916s73e2cas0`: ambos LIVE en el commit `607cc0b`. La API volvió a registrar HTTP 200 en `GET /api/v1/health`, que valida la conexión DB mediante `SELECT 1`.
+
+Sigue pendiente la prueba de sincronización autenticada desde BIOFLOC staging: la API E2E no dispone de usuario/contraseña técnica y no se copiarán secretos de producción. El PR #1 permanece Ready for review, sin fusionar. Producción sigue sin desplegar esta versión.
