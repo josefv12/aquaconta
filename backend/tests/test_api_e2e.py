@@ -454,7 +454,10 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             "account_id": bank_account_id,
             "period_start": today.isoformat(), "period_end": today.isoformat(),
             "opening_balance": "0.00",
-            "closing_balance": str((Decimal("1200.00") - Decimal(total_payment)).quantize(Decimal("0.01"))),
+            # The separate test voucher is already POSTED. Its 0.01 bank
+            # debit remains a real ledger movement even though the loan
+            # application endpoint rejects associating it with the installment.
+            "closing_balance": str((Decimal("1200.00") - Decimal(total_payment) + Decimal("0.01")).quantize(Decimal("0.01"))),
             "notes": "Conciliación sintética E2E",
         }, headers=headers)
         assert reconciliation.status_code == 201, reconciliation.text
@@ -468,6 +471,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             ("Desembolso", "E2E-DISB", "1200.00"),
             ("Abono parcial cuota 1", "E2E-PAY-1", f"-{first_payment_total}"),
             ("Abono saldo cuota 1", "E2E-PAY-2", f"-{second_payment_total}"),
+            ("Movimiento contabilizado no aplicado a cuota", "E2E-OVERPAYMENT", "0.01"),
         ]
         for description, reference, amount in statement_specs:
             statement = client.post(f"/api/v1/cash-reconciliations/{reconciliation_id}/lines", json={
