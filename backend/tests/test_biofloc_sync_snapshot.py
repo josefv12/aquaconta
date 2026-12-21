@@ -44,6 +44,15 @@ def test_expense_keeps_direct_lot_reference_when_lot_is_missing_from_latest_snap
     assert values[2] == "12"
 
 
+def test_record_values_rejects_a_row_without_source_identifier():
+    with pytest.raises(HTTPException) as exc:
+        _record_values(
+            "gastos", {"valor": "10.00"}, cycle_by_id={},
+            reference_cycle_by_key={}, product_units={},
+        )
+    assert exc.value.status_code == 502
+
+
 def test_sync_read_count_counts_each_source_entity_row_once():
     entities = {
         "lotes": [{"id": 2}],
