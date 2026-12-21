@@ -84,6 +84,7 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
             "month_cost": Decimal("2500.00"),
             "month_revenue": Decimal("0.00"),
         },
+        {"paid": Decimal("8200.00")},
         {"amount": Decimal("353301.20"), "movements": 17},
         {"amount": Decimal("150.00"), "movements": 2},
         {"amount": Decimal("750.00"), "movements": 3},
@@ -96,6 +97,7 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
     assert result["cycle"]["cycle_code"] == "LT-0000-20261014"
     assert result["accumulated"]["biofloc_direct_cost"] == Decimal("1088187.90")
     assert result["accumulated"]["accounting_posted_cost"] == Decimal("12500.00")
+    assert result["accumulated"]["accounting_cash_paid"] == Decimal("8200.00")
     assert result["monthly"]["biofloc_inventory_consumption"] == Decimal("353301.20")
     assert result["monthly"]["biofloc_issue_movements"] == 17
     assert result["monthly"]["accounting_posted_cost"] == Decimal("2500.00")
@@ -110,7 +112,9 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
     accounting_sql = db.statements[2][0]
     assert "v.status IN ('POSTED','REVERSED')" in accounting_sql
     assert "je.entry_date<=CURRENT_DATE" in accounting_sql
-    monthly_sql = db.statements[3][0]
+    cash_sql = db.statements[3][0]
+    assert "a.code IN" in cash_sql
+    monthly_sql = db.statements[4][0]
     assert "source_entity='movimientos_inventario'" in monthly_sql
     assert "payload->>'tipo_movimiento_id'='2'" in monthly_sql
 
@@ -138,6 +142,7 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "month_cost": Decimal("0"),
             "month_revenue": Decimal("0"),
         },
+        {"paid": Decimal("0")},
         {"amount": Decimal("0"), "movements": 0},
         {"amount": Decimal("0"), "movements": 0},
         {"amount": Decimal("0"), "movements": 0},
