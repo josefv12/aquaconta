@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from pwdlib import PasswordHash
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -71,17 +71,17 @@ def create_user(payload: UserCreate, ctx: AuthContext = Depends(get_auth_context
     # An unpredictable unusable password is replaced only after redeeming the
     # single-use activation token. Never return or log this initial value.
     user = AppUser(email=email, full_name=payload.full_name.strip(),
-                   password_hash=password_hasher.hash(secrets.token_urlsafe(48)), is_active=True)
+                   password_hash=password_hasher.hash(secrets.token_urlsafe(48)), is_active=False)
     db.add(user)
     try:
         db.flush()
         membership = BusinessMembership(business_id=ctx.business_id, user_id=user.id,
-                                        role=ALLOWED_CREATED_ROLE, is_active=True)
+                                        role=ALLOWED_CREATED_ROLE, is_active=False)
         db.add(membership)
         raw_token = secrets.token_urlsafe(40)
         token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         db.execute(
-            __import__("sqlalchemy").text("""
+            text("""
                 INSERT INTO user_activation_invites
                   (business_id,user_id,token_hash,expires_at,created_by)
                 VALUES (:business_id,:user_id,:token_hash,:expires_at,:created_by)
@@ -121,9 +121,19 @@ def activate_user(payload: ActivateUser, db: Session = Depends(get_db)):
     if row is None:
         raise HTTPException(status_code=400, detail="El enlace no es válido, ya fue usado o ha vencido.")
     user = db.get(AppUser, row["user_id"])
-    if user is None or not user.is_active:
+    if user is None:
         raise HTTPException(status_code=400, detail="La cuenta no está disponible.")
+    membership = db.scalar(select(BusinessMembership).where(
+        BusinessMembership.user_id == user.id,
+        BusinessMembership.business_id == db.execute(
+            text("SELECT business_id FROM user_activation_invites WHERE id=:id"), {"id": str(row["id"])}
+        ).scalar_one(),
+    ))
+    if membership is None or membership.is_active:
+        raise HTTPException(status_code=400, detail="La invitación no corresponde a una cuenta pendiente.")
     user.password_hash = password_hasher.hash(payload.password)
+    user.is_active = True
+    membership.is_active = True
     db.execute(
         __import__("sqlalchemy").text("UPDATE user_activation_invites SET used_at=:now WHERE id=:id"),
         {"now": now, "id": str(row["id"])}
