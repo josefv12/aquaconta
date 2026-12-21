@@ -120,7 +120,7 @@ def cycle_harvest_target_date(
     return stocking_date + timedelta(weeks=AQUACONTA_TARGET_CYCLE_WEEKS)
 
 
-def accounting_cost_per_kg_sold_fn(cost_of_sales: Decimal, sold_kg: Decimal) -> Decimal | None:
+def _accounting_cost_per_kg_sold(cost_of_sales: Decimal, sold_kg: Decimal) -> Decimal | None:
     """Use recognized cost of sales, not all cycle expenses, per kg sold."""
     if sold_kg <= 0:
         return None
@@ -1293,7 +1293,7 @@ def biofloc_cycles_comparison(ctx: AuthContext = Depends(get_auth_context), db: 
             "accounting_gross_profit": gross_profit,
             "accounting_net_result": net_result,
             "accounting_net_margin_percent": (net_result / revenue * Decimal("100")).quantize(Decimal("0.01")) if revenue else None,
-            "accounting_cost_per_kg_sold": accounting_cost_per_kg_sold(Decimal(str(row["accounting_cost_of_sales"] or 0)), sold),
+            "accounting_cost_per_kg_sold": _accounting_cost_per_kg_sold(Decimal(str(row["accounting_cost_of_sales"] or 0)), sold),
             "cost_snapshot_at": row["cost_snapshot_at"].isoformat() if row["cost_snapshot_at"] else None,
         })
     return {
@@ -1471,7 +1471,7 @@ def biofloc_cycle_financial(
     accounting_net_margin = (accounting_net_result / accounting_revenue * Decimal("100")).quantize(Decimal("0.01")) if accounting_revenue else None
     accounting_gross_margin = (accounting_gross_profit / accounting_revenue * Decimal("100")).quantize(Decimal("0.01")) if accounting_revenue else None
     sold_kg = Decimal(str(snapshot["sold_kg"] or 0)) if snapshot else Decimal("0")
-    accounting_cost_per_kg_sold = accounting_cost_per_kg_sold_fn(accounting_cost_of_sales, sold_kg)
+    accounting_cost_per_kg_sold = _accounting_cost_per_kg_sold(accounting_cost_of_sales, sold_kg)
     month_accounting_cost = Decimal(str(accounting["month_cost"] or 0))
     month_accounting_revenue = Decimal(str(accounting["month_revenue"] or 0))
     month_accounting_net_result = month_accounting_revenue - month_accounting_cost
