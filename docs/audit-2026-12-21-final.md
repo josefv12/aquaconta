@@ -162,3 +162,18 @@ Durante esta revisión:
 La integración BIOFLOC está comprobada y no requiere reconfiguración por defecto. La infraestructura E2E está desplegada en el commit actual y CI está verde. El espejo operativo presenta consistencia de claves y conciliación de costo directo.
 
 AquaConta no debe declararse aún como aceptación integral de producción porque faltan la comprobación visual autenticada del ciclo en el despliegue real, el cierre de pruebas de bordes financieros y la revisión de políticas contables piscícolas. El PR #1 permanece abierto y Draft hasta que esos criterios se documenten y aprueben.
+
+
+## 10. Actualización de integridad de sincronización — 21/12/2026
+
+Se añadió una barrera explícita para impedir que una sincronización se marque como exitosa cuando el número de registros fuente normalizados y escritos en el espejo no coincide:
+
+- Una fila sin identificador al normalizarse provoca error HTTP 502 y revierte la transacción de sincronización.
+- Antes de marcar `SUCCEEDED`, se verifica que los registros fuente escritos coincidan con los registros fuente leídos. Los snapshots de costo se contabilizan aparte en `records_written`.
+- Se añadió una prueba unitaria que cubre la fila sin identificador.
+- Commits: `baaaaf6d91533bc2bc50e22645b643e90f3446af` y `a76b24c876c72c7e6ceb1a2a7a149854f608b7d9`.
+- GitHub Actions #1039 (ID `50811684371`) y #1041 (ID `50811697006`) completaron frontend y backend con éxito; instalación, npm audit, build, Playwright, migraciones, compileall y suite backend pasaron.
+
+La diferencia histórica 707/706 sigue sin causa raíz demostrada. No se corrigieron manualmente sus contadores, no se repitió una sincronización sobre la base principal para alterar el histórico y no se hicieron escrituras manuales en Neon. La nueva barrera protege ejecuciones futuras; no demuestra por sí sola qué ocurrió en las ejecuciones históricas.
+
+Los servicios E2E de Render todavía muestran como último deploy el commit `6e7bf765`, no los commits anteriores de esta corrección. La CI verde no equivale a despliegue ni a validación visual autenticada con datos reales. Producción permanece sin cambios.
