@@ -337,8 +337,8 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert loan_payment.status_code == 201, loan_payment.text
         overpayment_voucher = _posted_voucher(
             client, headers, period_id, today, accounts,
-            [("2201", "0.01", "0", "Intento excedente capital"),
-             ("1102", "0", "0.01", "Salida excedente")],
+            [("1102", "0.01", "0", "Movimiento de prueba sin afectar obligación"),
+             ("1101", "0", "0.01", "Contrapartida de prueba en caja")],
             "Intento sobrepago cuota E2E", "PAYMENT", lender_id,
         )
         overpayment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
