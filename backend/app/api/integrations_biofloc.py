@@ -3,6 +3,7 @@ import json
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import NAMESPACE_URL, uuid5
 
@@ -106,11 +107,22 @@ def _validate_source_rows(rows: object, entity: str) -> list[dict]:
 
 
 
+BOGOTA_TZ = ZoneInfo("America/Bogota")
+
+
 def _as_date(value):
+    """Parse a source date; aware timestamps are assigned to the Bogotá calendar day."""
     if not value:
         return None
+    raw = str(value).strip()
     try:
-        return date.fromisoformat(str(value)[:10])
+        if len(raw) == 10:
+            return date.fromisoformat(raw)
+        timestamp = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            # BIOFLOC timestamps without an offset are local operational times.
+            timestamp = timestamp.replace(tzinfo=BOGOTA_TZ)
+        return timestamp.astimezone(BOGOTA_TZ).date()
     except ValueError:
         return None
 
@@ -264,6 +276,8 @@ def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], referenc
     # expense as a tank/general expense and allow it to be allocated again.
     source_cycle_id = str(cycle_id) if cycle_id is not None else None
     tank_id = row.get("estanque_id")
+    # A date-only source field is already a business date. Otherwise convert
+    # the event timestamp to America/Bogota before storing the mirror date.
     event_date = _as_date(row.get("fecha") or row.get("fecha_hora") or row.get("created_at"))
     quantity = _number(row.get("cantidad") or row.get("peso_total_kg"))
     amount = _number(row.get("valor") or row.get("total") or row.get("costo_total") or row.get("subtotal"))
