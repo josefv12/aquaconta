@@ -164,6 +164,10 @@ def _current_portion_total(db:Session,business_id:UUID,as_of_date:date)->Decimal
  return sum((max(Decimal("0.00"),Decimal(row["principal_due"])-Decimal(row["principal_paid"])) for row in rows),Decimal("0.00")).quantize(CENT,rounding=ROUND_HALF_UP)
 
 
+def _reclassification_draft_blocks(existing_status:str|None)->bool:
+ return existing_status=="DRAFT"
+
+
 def _ledger_account_balance(db:Session,business_id:UUID,code:str,as_of_date:date)->Decimal:
  value=db.execute(text("""
  SELECT COALESCE(SUM(l.credit-l.debit),0)
@@ -246,6 +250,19 @@ def prepare_current_portion_reclassification(as_of_date:date,ctx:AuthContext=Dep
  """),{"business_id":str(ctx.business_id),"event_id":event_id}).mappings().first()
  if existing:
   return {"status":"EXISTS","voucher_id":str(existing["id"]),"voucher_number":existing["voucher_number"],"voucher_status":existing["status"],"amount":str(abs(delta)),"message":"Ya existe el comprobante de esta reclasificación; no se creó otro."}
+ # A changed ledger balance can produce a different delta for the same date.
+ # Never leave two competing drafts that an operator could both post.
+ date_prefix=f"CURRENT_PORTION:{ctx.business_id}:{as_of_date.isoformat()}:"
+ pending=db.execute(text("""
+ SELECT id,voucher_number,status FROM accounting_vouchers
+ WHERE business_id=:business_id AND source_system='AQUACONTA'
+   AND source_event_id LIKE :event_prefix AND status='DRAFT'
+ ORDER BY created_at DESC LIMIT 1
+ """),{"business_id":str(ctx.business_id),"event_prefix":date_prefix+"%"}).mappings().first()
+ if pending and _reclassification_draft_blocks(pending["status"]):
+  return {"status":"PENDING_REVIEW","voucher_id":str(pending["id"]),
+   "voucher_number":pending["voucher_number"],"voucher_status":"DRAFT",
+   "message":"Ya existe una reclasificación borrador para esta fecha. Revísala o resuélvela antes de preparar otra."}
 
  last_number=db.execute(text("SELECT COALESCE(MAX(voucher_number),0) FROM accounting_vouchers WHERE business_id=:business_id"),{"business_id":str(ctx.business_id)}).scalar_one()
  voucher_id=uuid4()
