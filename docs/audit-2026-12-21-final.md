@@ -1,0 +1,164 @@
+# Auditoría integral AquaConta — 21/12/2026
+
+## Dictamen ejecutivo
+
+AquaConta dispone de una implementación amplia y una integración BIOFLOC operativa comprobada históricamente. No se debe volver a solicitar configuración de credenciales ni afirmar que la integración está desconectada: la base principal registra sincronizaciones autenticadas exitosas. La aceptación integral todavía requiere cerrar la revisión visual del ciclo en el despliegue actual, validar flujos financieros completos en entorno aislado y obtener revisión profesional de políticas contables piscícolas.
+
+Esta auditoría se basa en inspección de código de `feature/accounting-foundation`, resultados de GitHub Actions, estado de Render y consultas SQL de solo lectura a Neon. No se modificó la base principal, no se crearon transacciones sintéticas en ella y no se fusionó el PR.
+
+## 1. Repositorio, CI y entrega
+
+- Repositorio: `josefv12/aquaconta`.
+- Rama auditada: `feature/accounting-foundation`.
+- HEAD revisado: `6e7bf7652d4a0d9dd6fbb04bbeecc7596531ef49`.
+- PR #1 abierto, Draft, mergeable, sin fusionar.
+- 116 archivos cambiados; el PR reporta 568 commits, +11.803/-64.
+- GitHub Actions run #1000, ID `50701374262`, completado con ambos jobs exitosos.
+- Backend: 166 pruebas aprobadas, compileall correcto y migraciones aplicadas en PostgreSQL efímero de CI.
+- Frontend: instalación, npm audit, build y 3 pruebas Playwright aprobados; npm audit informó 0 vulnerabilidades.
+- Las pruebas backend incluyen un flujo E2E amplio en PostgreSQL efímero que cubre autenticación, comprobantes, reversos, cartera, pagos, préstamos, reclasificación corriente, presupuestos, conciliación, informes, sincronización simulada, asignaciones, tombstones, reaparición e idempotencia, e histórico de cierre anual 2025.
+- Importante: la integración BIOFLOC dentro de ese E2E usa respuestas simuladas. La conexión real se acredita por los registros históricos de sincronización de Neon, no por esa prueba.
+
+## 2. Render
+
+- API E2E: `aquaconta-e2e-api-20261220`, servicio `srv-dck3o6mq1p3s738tlp10`.
+- Deploy `dep-dckhqos0916s73dvon7g`, commit `6e7bf765`, estado LIVE verificado.
+- Web E2E: `aquaconta-e2e-web-20261220`, servicio `srv-dck3o84s728c73a3vcj0`.
+- Deploy `dep-dckhmcu1egvs73epjfh0`, commit `6e7bf765`, estado LIVE verificado.
+- Render registró HTTP 200 en `GET /api/v1/health` para API E2E.
+- No se desplegó producción.
+
+La consulta de variables directas de Render no basta para concluir que faltan credenciales: pueden existir en grupos de entorno u otra configuración. Además, las sincronizaciones exitosas observadas demuestran que el mecanismo de autenticación ha funcionado. No solicitar cambios de credenciales sin evidencia de error actual.
+
+## 3. Neon: esquema y aislamiento
+
+Proyecto: `restless-scene-84850878`. Base: `aquaconta`.
+
+Rama principal consultada en modo solo lectura: `br-hidden-hall-awx34z68`.
+
+- Migraciones aplicadas: 001–024, incluida 009a.
+- Entidades base: 1 empresa, 1 usuario, 1 membresía.
+- Datos contables: 1 comprobante, 1 asiento y 2 líneas.
+- Documentos financieros: 0.
+- Préstamos: 0.
+- Conciliaciones bancarias: 0.
+- Presupuestos: 0.
+- Datos espejo BIOFLOC: 706.
+- Filas con claves duplicadas `(business_id, source_entity, source_id)`: 0.
+- Filas sin `last_seen_sync_run_id`: 0.
+- Tombstones activos: 0.
+- Referencias de ciclo ausentes para biometrías, mortalidades, alimentación y aplicaciones: 0.
+- Asientos publicados desbalanceados: 0.
+
+Las tablas financieras vacías significan que el control de integridad estructural no equivale a una aceptación operativa basada en transacciones reales. La única contabilización existente no permite probar por sí sola los módulos auxiliares.
+
+## 4. Integración BIOFLOC
+
+Conteo de registros espejo por entidad:
+
+| Entidad | Filas |
+|---|---:|
+| acondicionamientos_biofloc | 4 |
+| alimentaciones | 67 |
+| aplicaciones_biofloc | 260 |
+| biometrias | 12 |
+| categorias_gasto | 8 |
+| compras | 3 |
+| lotes | 1 |
+| mortalidades | 3 |
+| movimientos_inventario | 340 |
+| productos | 8 |
+| **Total** | **706** |
+
+Historial en Neon: 13 ejecuciones SUCCEEDED y 7 FAILED. Las tres ejecuciones más recientes observadas terminaron SUCCEEDED; cada una registró 707 leídos y 707 escritos, sin resumen de error. La última terminó el 20/12/2026 a las 23:55:05 UTC.
+
+Observación de contador: 707 leídos/escritos frente a 706 filas fuente persistidas. El contador de escritos incluye un snapshot de costo. Debe mantenerse una definición clara de `records_read` y `records_written`; no hay evidencia de duplicación o pérdida en las 706 filas persistidas.
+
+La sincronización es de solo lectura frente a BIOFLOC. AquaConta guarda espejos locales y snapshots, y no genera asientos automáticamente por cada movimiento operativo.
+
+## 5. Conciliación operativa del ciclo
+
+Snapshot observado:
+
+- Costo directo: COP 1.088.187,90.
+- Alevinos: COP 330.000,00.
+- Alimento: COP 353.636,50.
+- Insumos Biofloc: COP 404.551,40.
+- Otros costos directos: COP 0,00.
+- 332 salidas de inventario asociadas al ciclo: COP 1.088.187,90.
+- Diferencia entre costo trazado y snapshot: COP 0,00.
+- 8 entradas de inventario: COP 3.750.000,00.
+- Valor restante reportado: COP 2.661.812,10.
+
+No hay gastos, cosechas ni ventas sincronizados en el snapshot actual. No se debe inferir utilidad, flujo de caja o costo definitivo por kg cosechado.
+
+## 6. Código y controles revisados
+
+### Integración y producción
+- Login contra BIOFLOC, lectura de lotes y endpoints operativos, validación fail-closed de listas e IDs duplicados.
+- Lectura de snapshots de costo antes de publicar la sincronización.
+- Bloqueo advisory por empresa para evitar sincronizaciones simultáneas.
+- Tombstones conservan historia cuando desaparece un registro fuente; la reaparición limpia el marcador.
+- Separación de gastos directos de lote, gastos de estanque y gastos generales; distribuciones manuales limitadas al saldo disponible y al estanque correspondiente.
+- Biomasa viva estimada a partir de población sembrada menos mortalidades/cosechas y última biometría.
+- FCA se etiqueta como aparente y ajustada con estimaciones de biomasa retirada; no se presenta como FCA técnica definitiva.
+- Kardex y promedio ponderado son informativos; no generan asientos.
+
+### Contabilidad y finanzas
+- Comprobantes en borrador, contabilización, partida doble, períodos, inmutabilidad y reversos trazables.
+- Terceros, documentos por cobrar/pagar y aplicaciones parciales.
+- Préstamos, amortización por tasa efectiva anual convertida a mensual, pagos y cálculo de porción corriente.
+- Reclasificación corriente genera borrador para revisión explícita; no contabiliza automáticamente.
+- Conciliación bancaria con emparejamiento de movimientos y validación de saldos.
+- Presupuestos por cuenta y ciclo con controles de solapamiento.
+- Reportes de balance de prueba, resultados, balance general, mayor, flujo e indicadores.
+- Costos espejo de BIOFLOC y contabilidad publicada se mantienen separados para evitar doble contabilización.
+
+## 7. Riesgos y aceptación pendiente
+
+### P0 — Cierre funcional antes de producción
+1. Verificar visualmente en el despliegue E2E actual la pantalla del ciclo con los 706 registros reales del espejo. La prueba Playwright de ciclos utiliza fixtures simulados.
+2. Verificar que la selección del ciclo activo, biomasa, historia, trazabilidad de costo e información acumulada/mensual/proyectada se presenten coherentemente con el espejo.
+3. Mantener la discrepancia de contador 707/706 documentada y cerrar su semántica.
+4. Repetir pruebas financieras integrales en una base aislada dedicada, confirmando que los fixtures se limpian y no afectan Neon principal.
+5. Revisar recuperación, respaldo y restauración del entorno antes de habilitar operación productiva ampliada.
+
+### P1 — Validación financiera
+- Cartera: documentos, abonos parciales, aplicaciones divididas, límites de saldo, doble envío, reversión coordinada.
+- Cuentas por pagar: documentos, pagos parciales y saldos.
+- Préstamos: desembolso, amortización, pago parcial, pago total, mora, redondeos y reclasificación corriente.
+- Conciliación: extracto, movimientos mixtos, diferencias temporales, comisiones y cierre/reapertura.
+- Presupuestos: solapamientos, variaciones, ejecución por ciclo y cobertura hasta cosecha.
+- Flujo de efectivo: operaciones mixtas, clasificación explícita, no clasificados y conciliación de saldo inicial/final.
+
+El E2E de CI ya cubre escenarios sintéticos importantes de estos flujos. La aceptación pendiente no significa que no existan pruebas; significa que todavía falta evidencia adicional sobre los bordes operativos y datos reales autorizados.
+
+### P1 — Revisión contable especializada
+Requiere validación profesional antes de certificar estados: inventario biológico, consumo de alimento e insumos, producción en proceso, cosecha, producto terminado, costo de ventas, activos/depreciación y tratamiento de financiación.
+
+### P2 — Seguridad, mantenimiento y UX
+- Reproducibilidad de dependencias y lockfiles.
+- Análisis estático/lint y cobertura mínima de backend.
+- Recuperación/cambio de contraseña y revisión de sesiones.
+- Paginación y totales para listados extensos.
+- Consultas N+1 en listados.
+- Manejo uniforme de errores en frontend.
+- Configuración y ayuda con flujos completos.
+- Advertencias de UI por permisos, manteniendo backend como barrera de seguridad.
+
+## 8. Protección de producción
+
+Durante esta revisión:
+- No se modificó la rama `main`.
+- No se fusionó PR #1.
+- No se alteraron credenciales.
+- No se ejecutaron escrituras en Neon principal.
+- No se insertaron movimientos contables ficticios.
+- No se modificó BIOFLOC ERP.
+- Los despliegues verificados corresponden únicamente a los servicios E2E.
+
+## 9. Conclusión
+
+La integración BIOFLOC está comprobada y no requiere reconfiguración por defecto. La infraestructura E2E está desplegada en el commit actual y CI está verde. El espejo operativo presenta consistencia de claves y conciliación de costo directo.
+
+AquaConta no debe declararse aún como aceptación integral de producción porque faltan la comprobación visual autenticada del ciclo en el despliegue real, el cierre de pruebas de bordes financieros y la revisión de políticas contables piscícolas. El PR #1 permanece abierto y Draft hasta que esos criterios se documenten y aprueben.
