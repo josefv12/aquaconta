@@ -337,6 +337,7 @@ function CycleFinancialOverview({token}:{token:string}) {
             <div><span>Costo de ventas contabilizado</span><b>{money.format(Number(view.accumulated.accounting_cost_of_sales))}</b></div>
             <div><span>Costos de producción contabilizados</span><b>{money.format(Number(view.accumulated.accounting_production_cost))}</b></div>
             <div><span>Gastos operativos contabilizados</span><b>{money.format(Number(view.accumulated.accounting_operating_expenses))}</b></div>
+            <div><span>Salidas de caja y bancos vinculadas al ciclo</span><b>{money.format(Number(view.accumulated.accounting_cash_paid))}</b><small>Pagos contabilizados; no equivale al costo causado</small></div>
             <div><span>Utilidad bruta contable</span><b>{money.format(Number(view.accumulated.accounting_gross_profit))}</b></div>
             <div><span>Margen bruto contable</span><b>{view.accumulated.accounting_gross_margin_percent===null?'No calculable':view.accumulated.accounting_gross_margin_percent.toLocaleString('es-CO')+'%'}</b></div>
           </div>
