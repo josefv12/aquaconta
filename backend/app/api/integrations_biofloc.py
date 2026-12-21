@@ -799,7 +799,8 @@ def biofloc_cycle_history(
         },
         "data_quality": {
             "biometry_records_same_day": len(biometric_history) - len(set(str(x["measured_at"])[:10] for x in biometric_history if x["measured_at"])),
-            "note": "Se conservan todas las mediciones originales; registros repetidos o atípicos deben revisarse antes de calcular tendencias agregadas.",
+            "flagged_biometry_records": sum(1 for x in biometric_history if x.get("quality_flag")),
+            "note": "Se conservan todas las mediciones originales. Las mediciones marcadas por salto descendente atípico se excluyen de biomasa, FCA, ganancia diaria y referencias de mortalidad; requieren validación en Biofloc.",
         },
     }
 
