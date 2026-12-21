@@ -417,6 +417,12 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert cash_flow_with_inactive_account.status_code == 200, cash_flow_with_inactive_account.text
         assert cash_flow_with_inactive_account.json()["is_reconciled"] is True
         assert cash_flow_with_inactive_account.json()["reconciliation_difference"] == "0.00"
+        # Restore the account for the later annual-close scenario in this same E2E test.
+        with engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE chart_of_accounts SET is_active=TRUE
+                WHERE code='4101' AND business_id=(SELECT id FROM businesses LIMIT 1)
+            """))
 
         readiness = client.get(f"/api/v1/periods/annual-close-readiness/{today.year}", headers=headers)
         assert readiness.status_code == 200, readiness.text
