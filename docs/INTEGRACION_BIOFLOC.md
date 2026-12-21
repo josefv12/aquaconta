@@ -90,26 +90,32 @@ Si falla una lectura remota o la validación, no se publica una sincronización 
 - [x] Conciliación del costo directo del ciclo: COP 1.088.187,90 en el snapshot y el mismo importe en 332 salidas de inventario asociadas al ciclo.
 - [x] Repeticiones históricas exitosas con conteos estables y claves únicas; no se observan duplicados.
 
-### Pendientes concretos
-- [ ] Ejecutar una sincronización normal después de las migraciones de tombstones. La última sincronización exitosa ocurrió antes de la migración 021; por eso los 706 registros actuales aún tienen `last_seen_sync_run_id` NULL. No significa que estén ausentes del origen: significa que todavía no han sido observados por la lógica nueva.
-- [ ] Verificar que esa siguiente sincronización inicialice `last_seen_sync_run_id`, actualice el snapshot y marque únicamente las bajas reales.
+### Pendientes concretos — revisión 21/12/2026
+- [x] Ejecutar sincronización completa posterior a la migración 021 en la base principal de AquaConta.
+- [x] Verificar que los 706 registros espejo tengan `last_seen_sync_run_id` y que no haya filas marcadas como ausentes.
+- [x] Confirmar ejecuciones posteriores a la migración con estado `SUCCEEDED`; las últimas tres registradas finalizaron correctamente el 20/12/2026.
 - [x] Prueba Playwright autenticada de la vista financiera del ciclo con respuestas BIOFLOC simuladas: verifica selección del ciclo activo, fecha de cosecha de origen y separación de costos operativos/contables.
-- [ ] Revisar visualmente la pantalla con el espejo real después de la próxima sincronización. La API y la Web E2E están LIVE; `/api/v1/health` respondió HTTP 200. El entorno E2E no tiene credenciales Biofloc propias y no se utilizó para sincronizar.
+- [ ] Verificar que el contador `records_read` de la versión desplegada coincida con las 706 filas fuente. La base conserva 706 filas espejo, mientras que las últimas ejecuciones registran 707 lecturas y 707 escrituras. El código de la rama actual cuenta cada fila una sola vez y tiene prueba unitaria, pero el servicio principal sigue desplegado desde el commit anterior a la corrección.
+- [ ] Revisar visualmente la pantalla con el espejo real. La prueba E2E actual usa fixtures y el servicio E2E no tiene las credenciales de integración Biofloc; no se debe copiar credenciales productivas a ese entorno.
 
 ### Semántica de los contadores
-`records_read` cuenta una sola vez cada fila recibida de los recursos de BIOFLOC. `records_written` cuenta las filas espejo más los snapshots de costo. En la ejecución histórica del 19/12, `records_read=707` estaba sobrecontado por contar los lotes dos veces; la corrección actual debe informar 706 filas fuente leídas y 707 escrituras (706 filas espejo + 1 snapshot).
+`records_read` debe contar cada fila fuente una sola vez. `records_written` cuenta filas espejo más snapshots de costo. El estado observado en la base principal al 21/12/2026 es 706 filas espejo y 1 snapshot de costos, mientras que las últimas ejecuciones registran `records_read=707` y `records_written=707`. La diferencia de una lectura debe resolverse desplegando y verificando la versión actual que calcula el conteo desde las entidades validadas. No se debe alterar el historial para hacer coincidir artificialmente los números.
 
 No se deben cambiar credenciales, URLs ni bases productivas para esta validación. Una sincronización normal desde AquaConta consulta BIOFLOC en solo lectura y actualiza exclusivamente los espejos y el historial de sincronización de AquaConta.
 
-## Validación de datos espejo — 20/12/2026
+## Validación de datos espejo — 21/12/2026
 
-La revisión de solo lectura de la base AquaConta encontró:
+La revisión de solo lectura de la rama principal Neon de AquaConta encontró:
 
 - 706 registros espejo en 10 entidades: acondicionamientos, alimentación, aplicaciones Biofloc, biometrías, categorías de gasto, compras, lotes, mortalidades, movimientos de inventario y productos.
 - 1 ciclo activo (`LT-0000-20261014`) y 1 snapshot de costos.
-- No existen claves duplicadas por empresa/entidad/ID.
-- No hay filas de gastos, cosechas ni ventas sincronizadas en el snapshot actual. Por tanto, no se deben inferir egresos pagados, ingresos ni rentabilidad realizada.
-- Los 706 registros aún tienen `last_seen_sync_run_id` NULL porque la última sincronización exitosa fue anterior a la migración 021. La marca `source_missing_since` está vacía, pero no debe interpretarse como una conciliación post-migración hasta ejecutar la próxima sincronización.
+- Los 706 registros tienen `last_seen_sync_run_id` no nulo después de la migración 021.
+- Cero registros con `source_missing_since` no nulo en las diez entidades.
+- No hay claves duplicadas por empresa/entidad/ID según la auditoría previa.
+- Las últimas tres ejecuciones de sincronización registradas en la base terminaron `SUCCEEDED`, con 707 lecturas y 707 escrituras.
+- No hay filas de gastos, cosechas ni ventas en el espejo actual. Por tanto, no se deben inferir egresos pagados, ingresos ni rentabilidad realizada.
+- El recuento 707/707 no coincide con las 706 filas fuente persistidas más un snapshot. Se registra como discrepancia pendiente del servicio desplegado, no como una diferencia de datos espejo.
+
 
 ### Conciliación del inventario y costo de ciclo
 
