@@ -472,10 +472,17 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             detail = client.get(f"/api/v1/cash-reconciliations/{reconciliation_id}", headers=headers)
             assert detail.status_code == 200, detail.text
             signed = float(amount)
-            book_line = next(
-                row for row in detail.json()["book_movements"]
-                if abs(float(row["amount"]) - signed) < 0.01
+            book_movements = detail.json()["book_movements"]
+            candidates = [
+                row for row in book_movements
+                if abs(Decimal(row["amount"]) - Decimal(amount)) < Decimal("0.01")
+            ]
+            assert candidates, (
+                f"No se encontró movimiento contable para {description} ({amount}). "
+                f"Resumen={detail.json()['summary']}; "
+                f"Movimientos={[(row['entry_date'], row['voucher_number'], row['description'], row['debit'], row['credit'], row['amount']) for row in book_movements]}"
             )
+            book_line = candidates[0]
             matched = client.post(
                 f"/api/v1/cash-reconciliations/{reconciliation_id}/lines/{statement.json()['id']}/match",
                 json={"journal_entry_line_id": book_line["journal_entry_line_id"]},
