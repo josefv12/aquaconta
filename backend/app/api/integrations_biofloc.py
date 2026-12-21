@@ -1381,6 +1381,32 @@ def biofloc_cycle_financial(
     """), {"business_id": str(ctx.business_id), "cycle_id": source_cycle_id,
            "month_start": month_start, "month_end": month_end}).mappings().one()
 
+    # Allocated general/tank Biofloc expenses remain operational mirror data.
+    # Keep them separate from direct lot costs and posted accounting to prevent
+    # double counting while making the cycle's allocated burden visible.
+    allocated_expenses = db.execute(text("""
+        SELECT COALESCE(SUM(a.amount),0) AS amount, COUNT(*)::int AS movements
+        FROM biofloc_expense_allocations a
+        JOIN biofloc_source_records e
+          ON e.id=a.source_record_id AND e.business_id=a.business_id
+         AND e.source_entity='gastos'
+        WHERE a.business_id=:business_id AND a.target_cycle_id=:mirror_id
+          AND e.event_date>=COALESCE(:stocking_date, DATE '1900-01-01')
+          AND e.event_date<=CURRENT_DATE
+    """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
+           "stocking_date": cycle["stocking_date"]}).mappings().one()
+
+    monthly_allocated_expenses = db.execute(text("""
+        SELECT COALESCE(SUM(a.amount),0) AS amount, COUNT(*)::int AS movements
+        FROM biofloc_expense_allocations a
+        JOIN biofloc_source_records e
+          ON e.id=a.source_record_id AND e.business_id=a.business_id
+         AND e.source_entity='gastos'
+        WHERE a.business_id=:business_id AND a.target_cycle_id=:mirror_id
+          AND e.event_date>=:month_start AND e.event_date<:month_end
+    """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
+           "month_start": month_start, "month_end": month_end}).mappings().one()
+
     budgets = db.execute(text("""
         SELECT b.id, b.name, b.period_start, b.period_end,
                SUM(l.planned_amount) AS planned_amount,
@@ -1485,6 +1511,8 @@ def biofloc_cycle_financial(
                 "other_direct": snapshot["other_direct_cost"] if snapshot else 0,
                 "tank_unallocated": snapshot["tank_cost_unallocated"] if snapshot else 0,
             },
+            "allocated_biofloc_expenses": Decimal(str(allocated_expenses["amount"] or 0)),
+            "allocated_biofloc_expense_movements": allocated_expenses["movements"],
             "cost_snapshot_at": snapshot["synced_at"].isoformat() if snapshot and snapshot["synced_at"] else None,
         },
         "monthly": {
@@ -1492,6 +1520,8 @@ def biofloc_cycle_financial(
             "biofloc_issue_movements": monthly_operational["movements"],
             "biofloc_source_expenses": Decimal(str(monthly_biofloc_expenses["amount"] or 0)),
             "biofloc_source_expense_movements": monthly_biofloc_expenses["movements"],
+            "biofloc_allocated_expenses": Decimal(str(monthly_allocated_expenses["amount"] or 0)),
+            "biofloc_allocated_expense_movements": monthly_allocated_expenses["movements"],
             "accounting_posted_cost": month_accounting_cost,
             "accounting_posted_revenue": month_accounting_revenue,
             "accounting_net_result": month_accounting_net_result,
