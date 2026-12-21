@@ -172,6 +172,61 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert documents.status_code == 200
         assert documents.json()["items"][0]["outstanding_amount"] == "0.00"
 
+        # Split one receipt across two invoices and enforce both document and
+        # payment-voucher ceilings, including duplicate/over-application attempts.
+        split_invoice_a = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("1201", "300.00", "0", "Factura A"), ("4101", "0", "300.00", "Venta A")],
+            "Factura dividida A E2E", "GENERAL", customer_id,
+        )
+        split_doc_a = client.post("/api/v1/financial-documents", json={
+            "kind": "RECEIVABLE", "third_party_id": customer_id,
+            "source_voucher_id": split_invoice_a, "document_number": "FAC-E2E-002",
+            "issue_date": today.isoformat(), "due_date": (today + timedelta(days=30)).isoformat(),
+            "original_amount": "300.00",
+        }, headers=headers)
+        assert split_doc_a.status_code == 201, split_doc_a.text
+        split_invoice_b = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("1201", "200.00", "0", "Factura B"), ("4101", "0", "200.00", "Venta B")],
+            "Factura dividida B E2E", "GENERAL", customer_id,
+        )
+        split_doc_b = client.post("/api/v1/financial-documents", json={
+            "kind": "RECEIVABLE", "third_party_id": customer_id,
+            "source_voucher_id": split_invoice_b, "document_number": "FAC-E2E-003",
+            "issue_date": today.isoformat(), "due_date": (today + timedelta(days=30)).isoformat(),
+            "original_amount": "200.00",
+        }, headers=headers)
+        assert split_doc_b.status_code == 201, split_doc_b.text
+        split_receipt = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("1101", "400.00", "0", "Recaudo parcial"), ("1201", "0", "400.00", "Abono dividido")],
+            "Recaudo dividido E2E", "RECEIPT", customer_id,
+        )
+        split_apply_a = client.post(
+            f"/api/v1/financial-documents/{split_doc_a.json()['id']}/applications",
+            json={"payment_voucher_id": split_receipt, "amount": "250.00", "memo": "Abono A"},
+            headers=headers,
+        )
+        assert split_apply_a.status_code == 201, split_apply_a.text
+        split_apply_b = client.post(
+            f"/api/v1/financial-documents/{split_doc_b.json()['id']}/applications",
+            json={"payment_voucher_id": split_receipt, "amount": "150.00", "memo": "Abono B"},
+            headers=headers,
+        )
+        assert split_apply_b.status_code == 201, split_apply_b.text
+        duplicate_split_application = client.post(
+            f"/api/v1/financial-documents/{split_doc_a.json()['id']}/applications",
+            json={"payment_voucher_id": split_receipt, "amount": "1.00", "memo": "Duplicado excedente"},
+            headers=headers,
+        )
+        assert duplicate_split_application.status_code == 409
+        split_documents = client.get("/api/v1/financial-documents?kind=RECEIVABLE", headers=headers)
+        assert split_documents.status_code == 200, split_documents.text
+        split_balances = {x["document_number"]: x["outstanding_amount"] for x in split_documents.json()["items"]}
+        assert split_balances["FAC-E2E-002"] == "50.00"
+        assert split_balances["FAC-E2E-003"] == "50.00"
+
         # Loan disbursement, amortization schedule, installment payment, and current portion.
         lender = client.post("/api/v1/third-parties", json={
             "party_type": "SUPPLIER", "display_name": "Prestamista E2E",
