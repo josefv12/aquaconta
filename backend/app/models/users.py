@@ -22,4 +22,4 @@ class BusinessMembership(Base):
     role: Mapped[str] = mapped_column(String(24), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    __table_args__ = (UniqueConstraint("business_id", "user_id"), UniqueConstraint("business_id", "id"), CheckConstraint("role IN ('OWNER','ADMIN','ACCOUNTANT','VIEWER')"))
+    __table_args__ = (UniqueConstraint("business_id", "user_id"), UniqueConstraint("business_id", "id"), CheckConstraint("role IN ('OWNER','ADMIN','ACCOUNTANT','VIEWER','INTEGRATION_OPERATOR')"))

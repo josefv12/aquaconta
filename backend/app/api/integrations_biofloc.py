@@ -16,13 +16,19 @@ from app.db.session import get_db
 from app.models.accounting import ProductionCycleMirror
 
 router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
-WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
+WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT", "INTEGRATION_OPERATOR"}
+ALLOCATION_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
 AQUACONTA_TARGET_CYCLE_WEEKS = 20
 
 
 def _require_write(ctx: AuthContext) -> None:
     if ctx.role not in WRITE_ROLES:
         raise HTTPException(status_code=403, detail="No tienes permisos para modificar la integración o distribuir gastos.")
+
+
+def _require_allocation(ctx: AuthContext) -> None:
+    if ctx.role not in ALLOCATION_ROLES:
+        raise HTTPException(status_code=403, detail="No tienes permisos para distribuir gastos.")
 
 
 def _request_json(path: str, token: str | None = None, body: dict | None = None) -> object:
@@ -344,7 +350,7 @@ def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session =
 @router.post("/expenses/{record_id}/allocations", summary="Asignar gasto general o de estanque a un ciclo")
 def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
                               ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    _require_write(ctx)
+    _require_allocation(ctx)
     if not payload.amount.is_finite() or payload.amount <= 0:
         raise HTTPException(status_code=422, detail="El monto debe ser mayor que cero.")
     try:
@@ -396,7 +402,7 @@ def create_expense_allocation(record_id: str, payload: ExpenseAllocationCreate,
 @router.put("/expenses/{record_id}/allocations/{allocation_id}", summary="Modificar asignación manual")
 def update_expense_allocation(record_id: str, allocation_id: str, payload: ExpenseAllocationUpdate,
                               ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    _require_write(ctx)
+    _require_allocation(ctx)
     if payload.amount <= 0 or not payload.amount.is_finite():
         raise HTTPException(status_code=422, detail="El monto debe ser mayor que cero.")
     try:
@@ -441,7 +447,7 @@ def update_expense_allocation(record_id: str, allocation_id: str, payload: Expen
 @router.delete("/expenses/{record_id}/allocations/{allocation_id}", summary="Eliminar asignación manual")
 def delete_expense_allocation(record_id: str, allocation_id: str,
                               ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
-    _require_write(ctx)
+    _require_allocation(ctx)
     result = db.execute(text("""
         DELETE FROM biofloc_expense_allocations
         WHERE id=:allocation_id AND source_record_id=:record_id AND business_id=:business_id

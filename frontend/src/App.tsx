@@ -9,6 +9,7 @@ import BankReconciliationPage from './pages/BankReconciliationPage'
 import BudgetsPage from './pages/BudgetsPage'
 import LoansPage from './pages/LoansPage'
 import ManualExpensesPage from './pages/ManualExpensesPage'
+import UsersPage from './pages/UsersPage'
 import { Activity, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, BookOpen, ChartNoAxesCombined, ChevronDown, CircleHelp, Fish, Landmark, LayoutDashboard, LogOut, Menu, Package, Settings, ShieldCheck, Wallet, Users } from 'lucide-react'
 
 type NavItem = { label: string; icon: typeof LayoutDashboard }
@@ -18,13 +19,31 @@ const sections: { title: string; items: NavItem[] }[] = [
   { title: 'GENERAL', items: [{ label: 'Panel principal', icon: LayoutDashboard }, { label: 'Ciclos productivos', icon: Fish }] },
   { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Conciliación bancaria', icon: ArrowLeftRight }, { label: 'Clientes y proveedores', icon: Users }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }, { label: 'Gastos', icon: Banknote }, { label: 'Gastos Biofloc', icon: Package }, { label: 'Presupuestos', icon: ChartNoAxesCombined }, { label: 'Obligaciones financieras', icon: Landmark }] },
   { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
+  { title: 'ADMINISTRACIÓN', items: [{ label: 'Usuarios', icon: Users }] },
 ]
 const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
+  if (window.location.pathname === '/activar-cuenta') return <ActivateAccountPage />
   if (!session) return <LoginScreen onLogin={setSession} />
   return <Dashboard session={session} onLogout={() => setSession(null)} />
+}
+
+function ActivateAccountPage() {
+  const token = new URLSearchParams(window.location.search).get('token') || ''
+  const [password,setPassword]=useState('')
+  const [confirm,setConfirm]=useState('')
+  const [error,setError]=useState('')
+  const [done,setDone]=useState(false)
+  const [saving,setSaving]=useState(false)
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();setError('')
+    if(password!==confirm){setError('Las contraseñas no coinciden.');return}
+    setSaving(true)
+    try{const response=await fetch(API_URL+'/users/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password})});const body=await response.json();if(!response.ok)throw new Error(body.detail||'No fue posible activar la cuenta.');setDone(true)}catch(e){setError(e instanceof Error?e.message:'Error de conexión.')}finally{setSaving(false)}
+  }
+  return <div className="login-shell"><div className="login-card"><div className="login-brand"><div className="brand-mark"><Fish size={24}/></div><div><strong>AquaConta</strong><small>ACTIVACIÓN DE CUENTA</small></div></div>{done?<><div className="login-copy"><span>CUENTA ACTIVADA</span><h1>Ya puedes ingresar.</h1><p>Tu contraseña quedó configurada de forma segura.</p></div><a className="login-submit activate-link" href="/">Ir al inicio de sesión</a></>:<><div className="login-copy"><span>ACCESO SEGURO</span><h1>Activa tu cuenta.</h1><p>Elige una contraseña de al menos 12 caracteres. Este enlace es de un solo uso.</p></div><form className="login-form" onSubmit={submit}><label>Nueva contraseña<input type="password" minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><label>Confirmar contraseña<input type="password" minLength={12} maxLength={128} autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} required/></label>{error&&<div className="login-error">{error}</div>}<button className="login-submit" disabled={saving||!token}>{saving?'Activando…':'Activar cuenta'}</button></form></>}</div></div>
 }
 
 function LoginScreen({ onLogin }: { onLogin: (session: Session) => void }) {
@@ -46,7 +65,7 @@ function LoginScreen({ onLogin }: { onLogin: (session: Session) => void }) {
 }
 
 function Dashboard({ session, onLogout }: { session: Session; onLogout: () => void }) {
-  const [active, setActive] = useState('Panel principal')
+  const [active, setActive] = useState(session.business.role === 'INTEGRATION_OPERATOR' ? 'Ciclos productivos' : 'Panel principal')
   const [menuOpen, setMenuOpen] = useState(false)
   const [period, setPeriod] = useState('Este mes')
   const [dashboardData,setDashboardData]=useState<{cash:number;revenue:number;expenses:number;receivables:number;cycles:Array<{cycle_code:string;status:string;direct_cost?:string|null;harvested_kg?:string|null;sold_kg?:string|null;cost_per_kg?:string|null}>;movements:Array<{id:string;date:string;voucher_number:number;description:string;memo:string|null;amount:string;account_name:string}>;warnings:string[]}|null>(null)
@@ -95,13 +114,13 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><Fish size={23}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div>
       <div className="business-switch"><div className="business-avatar">AC</div><div><b>{session.business.name}</b><small>Cuenta principal</small></div><ChevronDown size={16}/></div>
-      <nav>{sections.map(section => <div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item => <button key={item.label} className={`nav-link ${active === item.label ? 'selected' : ''}`} onClick={() => { setActive(item.label); setMenuOpen(false) }}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav>
+      <nav>{sections.filter(section => session.business.role === 'INTEGRATION_OPERATOR' ? section.title === 'GENERAL' : section.title !== 'ADMINISTRACIÓN' || ['OWNER','ADMIN'].includes(session.business.role)).map(section => <div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item => <button key={item.label} className={`nav-link ${active === item.label ? 'selected' : ''}`} onClick={() => { setActive(item.label); setMenuOpen(false) }}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav>
       <div className="sidebar-bottom"><button className="nav-link"><Settings size={18}/>Configuración</button><button className="nav-link"><CircleHelp size={18}/>Ayuda</button><div className="profile"><div className="profile-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div><div><b>{session.user.full_name}</b><small>{session.business.role}</small></div><button className="logout-icon" title="Cerrar sesión" onClick={onLogout}><LogOut size={16}/></button></div></div>
     </aside>
     <main className="main">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(!menuOpen)}><Menu/></button><div className="breadcrumbs">AquaConta <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="secure"><ShieldCheck size={15}/> Sesión protegida</span><button className="logout-button" onClick={onLogout}>Cerrar sesión</button><div className="top-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div></div></header>
       <div className="content">
-        {active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Conciliación bancaria" ? <BankReconciliationPage token={session.access_token}/> : active === "Movimientos" ? <VouchersPage token={session.access_token}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Cuentas por cobrar" ? <ReceivablesPayablesPage token={session.access_token} kind="RECEIVABLE"/> : active === "Cuentas por pagar" ? <ReceivablesPayablesPage token={session.access_token} kind="PAYABLE"/> : active === "Informes financieros" ? <ReportsPage token={session.access_token} role={session.business.role}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Costos de producción" ? <ProductionCostsPage token={session.access_token}/> : active === "Gastos" ? <ManualExpensesPage token={session.access_token}/> : active === "Gastos Biofloc" ? <BioflocExpensesPage token={session.access_token}/> : active === "Presupuestos" ? <BudgetsPage token={session.access_token}/> : active === "Obligaciones financieras" ? <LoansPage token={session.access_token}/> : active === "Panel principal" ? <>
+        {active === "Usuarios" ? <UsersPage token={session.access_token}/> : active === "Plan de cuentas" ? <AccountsPage token={session.access_token}/> : active === "Comprobantes" ? <VouchersPage token={session.access_token}/> : active === "Caja y bancos" ? <CashBankPage token={session.access_token} onOpenVouchers={() => setActive("Comprobantes")}/> : active === "Conciliación bancaria" ? <BankReconciliationPage token={session.access_token}/> : active === "Movimientos" ? <VouchersPage token={session.access_token}/> : active === "Clientes y proveedores" ? <ThirdPartiesPage token={session.access_token}/> : active === "Cuentas por cobrar" ? <ReceivablesPayablesPage token={session.access_token} kind="RECEIVABLE"/> : active === "Cuentas por pagar" ? <ReceivablesPayablesPage token={session.access_token} kind="PAYABLE"/> : active === "Informes financieros" ? <ReportsPage token={session.access_token} role={session.business.role}/> : active === "Ciclos productivos" ? <BioflocIntegrationPage token={session.access_token}/> : active === "Costos de producción" ? <ProductionCostsPage token={session.access_token}/> : active === "Gastos" ? <ManualExpensesPage token={session.access_token}/> : active === "Gastos Biofloc" ? <BioflocExpensesPage token={session.access_token}/> : active === "Presupuestos" ? <BudgetsPage token={session.access_token}/> : active === "Obligaciones financieras" ? <LoansPage token={session.access_token}/> : active === "Panel principal" ? <>
         <div className="page-heading"><div><div className="eyebrow">RESUMEN FINANCIERO</div><h1>{active}</h1><p>Controla la salud financiera de tu operación piscícola.</p></div><select value={period} onChange={e => setPeriod(e.target.value)}><option>Este mes</option><option>Últimos 3 meses</option><option>Este año</option></select></div>
         {dashboardError&&<div className="login-error account-alert">{dashboardError} {dashboardData?.warnings.map((w,i)=><div key={i}>{w}</div>)}</div>}
         <section className="metric-grid"><Metric title="Saldo disponible" value={dashboardLoading?'Cargando…':money.format(dashboardData?.cash||0)} icon={<Wallet/>} note="Saldo contable de caja y bancos" tone="green"/><Metric title="Ingresos del periodo" value={dashboardLoading?'Cargando…':money.format(dashboardData?.revenue||0)} icon={<ArrowDownLeft/>} note="Cuentas de ingreso contabilizadas" tone="blue"/><Metric title="Egresos del periodo" value={dashboardLoading?'Cargando…':money.format(dashboardData?.expenses||0)} icon={<ArrowUpRight/>} note="Costos y gastos contabilizados" tone="orange"/><Metric title="Por cobrar" value={dashboardLoading?'Cargando…':money.format(dashboardData?.receivables||0)} icon={<Banknote/>} note="Saldo pendiente documentado" tone="purple"/></section>
