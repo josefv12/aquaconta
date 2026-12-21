@@ -1390,6 +1390,22 @@ def biofloc_cycle_financial(
            "stocking_date": cycle["stocking_date"],
            "month_start": month_start, "month_end": month_end}).mappings().one()
 
+    # Cash actually paid through cash/bank accounts, restricted to vouchers
+    # explicitly linked to this production cycle. Accrued costs remain separate.
+    cash_paid = db.execute(text("""
+        SELECT COALESCE(SUM(jl.credit-jl.debit),0) AS paid
+        FROM journal_entry_lines jl
+        JOIN journal_entries je ON je.business_id=jl.business_id AND je.id=jl.journal_entry_id
+        JOIN accounting_vouchers v ON v.business_id=je.business_id AND v.id=je.voucher_id
+        JOIN chart_of_accounts a ON a.business_id=jl.business_id AND a.id=jl.account_id
+        WHERE jl.business_id=:business_id AND jl.production_cycle_id=:mirror_id
+          AND a.code IN ('1101','1102')
+          AND je.entry_date>=COALESCE(:stocking_date, DATE '1900-01-01')
+          AND je.entry_date<=CURRENT_DATE
+          AND v.status IN ('POSTED','REVERSED')
+    """), {"business_id": str(ctx.business_id), "mirror_id": str(cycle["id"]),
+           "stocking_date": cycle["stocking_date"]}).mappings().one()
+
     monthly_operational = db.execute(text("""
         SELECT COALESCE(SUM(amount),0) AS amount, COUNT(*)::int AS movements
         FROM biofloc_source_records
@@ -1518,6 +1534,7 @@ def biofloc_cycle_financial(
         "accumulated": {
             "biofloc_direct_cost": direct,
             "accounting_posted_cost": accounting_cost,
+            "accounting_cash_paid": Decimal(str(cash_paid["paid"] or 0)),
             "accounting_posted_revenue": accounting_revenue,
             "accounting_cost_of_sales": accounting_cost_of_sales,
             "accounting_production_cost": accounting_production_cost,
