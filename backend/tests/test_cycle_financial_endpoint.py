@@ -212,10 +212,10 @@ def test_source_estimated_harvest_date_takes_precedence_over_default_target():
     ) == date(2027, 4, 14)
 
 
-def test_twenty_week_target_is_only_a_fallback_without_source_estimate():
+def test_six_calendar_month_target_is_only_a_fallback_without_source_estimate():
     assert cycle_harvest_target_date(
         date(2026, 10, 14), None
-    ) == date(2027, 3, 3)
+    ) == date(2027, 4, 14)
 
 
 def test_actual_cycle_closing_date_overrides_source_estimated_target():
