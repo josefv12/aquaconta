@@ -25,6 +25,18 @@ AquaConta es una aplicación web financiera y contable para una operación pisc�
 - Integración Biofloc de solo lectura: ciclos, costos, inventario, kardex, biometrías, producción y trazabilidad.
 - Distribución manual de gastos generales entre ciclos activos, sin duplicar registros fuente ni generar asientos automáticos.
 
+## Motor financiero piscícola por ciclo y estanque
+
+La vista financiera de cada ciclo separa tres fuentes que no deben sumarse sin conciliación:
+
+1. **Costo operativo Biofloc:** snapshot de costos directos, consumo de inventario, alevinos, alimento e insumos.
+2. **Gastos distribuidos:** gastos generales y de estanque asignados manualmente a ciclos compatibles, sin superar el valor del gasto original.
+3. **Contabilidad:** costos, costo de ventas, ingresos y pagos que provienen de comprobantes contabilizados y vinculados al ciclo.
+
+La vista ofrece acumulado desde siembra, detalle del mes seleccionado y proyección hasta cosecha. El costo causado y las salidas efectivas de caja/bancos se presentan por separado; los pagos se identifican por movimientos contabilizados en cuentas 1101/1102 vinculados al ciclo. La rentabilidad contable usa ingresos y costos contabilizados; el simulador gerencial de precios usa el costo operativo Biofloc y las distribuciones del ciclo, más presupuesto futuro únicamente cuando su cobertura llega continuamente a la fecha objetivo de cosecha.
+
+El simulador permite introducir kg previstos y comparar precios de COP 9.000, 10.000, 11.000 y 12.000/kg, mostrando ingreso, utilidad/pérdida, margen, precio de equilibrio y retorno sobre costo. Estos resultados son escenarios, no ventas ni utilidades realizadas. El volumen debe ser informado o respaldado por datos de cosecha; no se inventa producción futura.
+
 ## Integridad contable y financiera
 - Los importes se almacenan en NUMERIC con dos decimales.
 - Los comprobantes contabilizados son inmutables; los ajustes deben conservar trazabilidad.
