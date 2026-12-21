@@ -215,3 +215,20 @@ Se amplió la barrera de integridad para identificar el recurso fuente que pudie
 - Render E2E API deploy `dep-dckin9l6e07s73875r30` y web deploy `dep-dckina40916s73e2cas0`: ambos LIVE en el commit `607cc0b`. La API volvió a registrar HTTP 200 en `GET /api/v1/health`, que valida la conexión DB mediante `SELECT 1`.
 
 Sigue pendiente la prueba de sincronización autenticada desde BIOFLOC staging: la API E2E no dispone de usuario/contraseña técnica y no se copiarán secretos de producción. El PR #1 permanece Ready for review, sin fusionar. Producción sigue sin desplegar esta versión.
+
+
+## Actualización del motor financiero y rentabilidad — 21/12/2026
+
+Se completó una ampliación del recorrido financiero por ciclo:
+
+- La respuesta financiera del ciclo distingue ahora el costo contabilizado de las salidas efectivas de caja/bancos vinculadas al ciclo. El pago se calcula con movimientos contabilizados en las cuentas 1101/1102 y se expone como `accounting_cash_paid`; no se confunde costo causado con dinero pagado.
+- La pantalla financiera muestra esa separación explícitamente.
+- Se incorporó un simulador de rentabilidad y precios por ciclo con volumen editable, precio editable y escenarios de COP 9.000, 10.000, 11.000 y 12.000/kg. Calcula ingreso, utilidad/pérdida, margen, retorno sobre costo, precio de equilibrio y kg de punto de equilibrio.
+- El volumen se precarga con kg cosechados cuando existen; si no existen, usa la biomasa viva estimada como referencia editable y la interfaz advierte que no es venta confirmada.
+- La base de costo del simulador mantiene separados los costos operativos Biofloc y los asientos contables. Agrega presupuesto futuro disponible únicamente si la cobertura activa es continua hasta la fecha objetivo de cosecha.
+- README actualizado con reglas de interpretación y límites para no inventar ventas ni utilidades.
+- Pruebas backend ampliadas para comprobar que los pagos de caja/bancos se presentan separados de los costos.
+
+Commits de esta ampliación: `99ac6a16`, `3418c8ed`, `580898be`, `41bc0c2b`, `94d2b075`, `5a5d01e4`.
+
+GitHub Actions run #1057 y #1058 (commit `41bc0c2b`) finalizaron con backend y frontend SUCCESS. La validación de la última ampliación de precarga de biomasa está en curso; no se declara todavía aprobada hasta que termine CI.
