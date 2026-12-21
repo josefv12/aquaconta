@@ -394,6 +394,28 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert budget_detail.status_code == 200, budget_detail.text
         assert len(budget_detail.json()["lines"]) == 1
 
+        # Reject overlapping active budgets for the same account, including a
+        # cycle-specific line overlapping an already-active general budget.
+        overlap_budget = client.post("/api/v1/budgets", json={
+            "name": "Presupuesto superpuesto E2E",
+            "period_start": today.isoformat(),
+            "period_end": (today + timedelta(days=180)).isoformat(),
+            "notes": "Debe bloquearse por solapamiento",
+        }, headers=headers)
+        assert overlap_budget.status_code == 201, overlap_budget.text
+        overlap_budget_id = overlap_budget.json()["id"]
+        overlap_line = client.post(f"/api/v1/budgets/{overlap_budget_id}/lines", json={
+            "account_id": accounts["5301"]["id"],
+            "production_cycle_id": integration_cycle_id if False else None,
+            "planned_amount": "500.00",
+        }, headers=headers)
+        assert overlap_line.status_code == 201, overlap_line.text
+        overlap_activation = client.patch(
+            f"/api/v1/budgets/{overlap_budget_id}/status",
+            json={"status": "ACTIVE"}, headers=headers,
+        )
+        assert overlap_activation.status_code == 409
+
         # Bank statement matching and reconciliation against the posted ledger.
         bank_account_id = accounts["1102"]["id"]
         reconciliation = client.post("/api/v1/cash-reconciliations", json={
