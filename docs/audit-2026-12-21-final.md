@@ -291,3 +291,37 @@ Validación aislada: `npm audit` informó 0 vulnerabilidades; `npm run build` pa
 Para prevenir regresiones se añadió `npm audit --audit-level=moderate` al job frontend de `.github/workflows/ci.yml`. El commit `ea89d9dd76f2ba7cd9d2b501bb3ffdbd6750d36a` también quedó desplegado en Vercel como producción READY (`dpl_35ECfeZnut554Z49hMpgTX3dbskd`); el CI #721 pasó backend y frontend.
 
 Se mantiene un warning de npm sobre el script de instalación de `esbuild@0.28.2` no incluido aún en `allowScripts`; el build se completó correctamente y no es una vulnerabilidad reportada por `npm audit`. No se autorizó el script automáticamente.
+
+## 15. Continuación de auditoría — estado actualizado 21/12/2026
+
+### Código y calidad
+- La función `estimate_mortality_biomass` quedó ajustada para priorizar la biometría válida más cercana a cada mortalidad. El peso inicial del lote solo se usa como fallback cuando no hay una biometría válida utilizable.
+- Se agregó una prueba de regresión que verifica que una biometría válida posterior prevalece sobre el peso inicial, aunque este último esté más cerca en días.
+- La tabla de mortalidades ahora identifica la columna como “Fecha de referencia”, porque la referencia también puede ser el peso inicial del lote y no necesariamente una biometría.
+- CI #1115, commit funcional `821582a`: backend **188 pruebas aprobadas** con PostgreSQL efímero y migraciones; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 3 pruebas Playwright aprobadas.
+- Queda un warning no bloqueante de compatibilidad/deprecación en Starlette/httpx. No hubo fallos de compilación ni pruebas.
+
+### Producción Render
+- La API y la web continúan LIVE en el commit `dfecc3d`.
+- La rama `feature/accounting-foundation` contiene cambios posteriores, incluido el cálculo de mortalidad y el ajuste visual de la fecha de referencia.
+- Render informa `autoDeploy=yes` y `autoDeployTrigger=commit`, pero no se observó ningún evento ni despliegue posterior al commit `dfecc3d`. No se forzó un despliegue manual; por tanto, esos cambios siguen validados en GitHub/CI, pero pendientes de publicación en Render.
+- La rama de operación de Render y `main` tienen historia divergente. No se abrió ni ejecutó una fusión automática; requiere estrategia de integración controlada.
+
+### Neon y espejo BIOFLOC — solo lectura
+- `schema_migrations` contiene **26 registros aplicados**: versiones 001–024, 009a y 026. La migración 026 de administración segura de usuarios está aplicada; el README se actualizó para documentarla.
+- Última sincronización exitosa: 706 filas fuente leídas y 707 escrituras en espejo/snapshot; 0 errores en esa ejecución y 0 registros marcados como ausentes.
+- Se observaron dos fallos transitorios recientes por timeout antes de la sincronización exitosa. No se perdieron registros en esos intentos fallidos.
+- Conciliación de costos: 332 movimientos de salida vinculados al ciclo; 0 movimientos de salida sin vínculo. El costo trazado es COP 1.088.187,90 y coincide con el snapshot del ciclo.
+- Componentes conciliados: siembra COP 330.000,00; alimentación COP 353.636,50; acondicionamiento Biofloc COP 54.540,00; aplicaciones Biofloc COP 350.011,40.
+- No se modificaron registros fuente de BIOFLOC ni se escribieron datos operativos durante esta auditoría.
+
+### Estado contable productivo observado
+- La base productiva tiene 0 terceros, 0 documentos de cartera, 0 préstamos, 0 conciliaciones bancarias y 0 presupuestos.
+- Existe 1 comprobante contabilizado por COP 1.000, descrito expresamente como “Prueba contable - Aporte inicial del propietario”: débito a Caja 1101 y crédito a Aportes del propietario 3101. Está balanceado, pero es un registro de prueba en producción y afecta los reportes contables.
+- No se revirtió ni eliminó ese comprobante. Al estar contabilizado, cualquier corrección debe hacerse mediante el flujo de reversión trazable y requiere autorización explícita.
+- Existe un usuario con rol OWNER y un operador de integración activo; el código limita el rol de integración a consultar el estado y ejecutar la sincronización de BIOFLOC. La distribución de gastos está excluida para ese rol.
+
+### Cierre técnico
+- BIOFLOC ERP: tooltip publicado en Vercel; npm audit 0 vulnerabilidades.
+- AquaConta: espejo y costos conciliados; pruebas automáticas aprobadas; despliegues actuales LIVE, pero el último código de GitHub aún no está publicado en Render.
+- No se declara aceptación contable integral: faltan datos reales de terceros, cartera, deuda, conciliación bancaria y presupuesto; además, el comprobante de prueba en producción requiere tratamiento autorizado.
