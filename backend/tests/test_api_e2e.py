@@ -250,17 +250,33 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         payable_id = payable.json()["id"]
         payable_payment_voucher = _posted_voucher(
             client, headers, period_id, today, accounts,
-            [("2101", "300.00", "0", "Pago proveedor"),
-             ("1101", "0", "300.00", "Salida de caja")],
-            "Pago proveedor E2E", "PAYMENT", lender_id,
+            [("2101", "100.00", "0", "Abono proveedor"),
+             ("1101", "0", "100.00", "Salida parcial de caja")],
+            "Abono parcial proveedor E2E", "PAYMENT", lender_id,
         )
         payable_application = client.post(
             f"/api/v1/financial-documents/{payable_id}/applications",
-            json={"payment_voucher_id": payable_payment_voucher, "amount": "300.00",
-                  "memo": "Pago total proveedor E2E"},
+            json={"payment_voucher_id": payable_payment_voucher, "amount": "100.00",
+                  "memo": "Primer abono proveedor E2E"},
             headers=headers,
         )
         assert payable_application.status_code == 201, payable_application.text
+        payables_partial = client.get("/api/v1/financial-documents?kind=PAYABLE", headers=headers)
+        assert payables_partial.status_code == 200, payables_partial.text
+        assert payables_partial.json()["items"][0]["outstanding_amount"] == "200.00"
+        payable_final_voucher = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("2101", "200.00", "0", "Saldo proveedor"),
+             ("1101", "0", "200.00", "Salida final de caja")],
+            "Pago final proveedor E2E", "PAYMENT", lender_id,
+        )
+        payable_final_application = client.post(
+            f"/api/v1/financial-documents/{payable_id}/applications",
+            json={"payment_voucher_id": payable_final_voucher, "amount": "200.00",
+                  "memo": "Pago final proveedor E2E"},
+            headers=headers,
+        )
+        assert payable_final_application.status_code == 201, payable_final_application.text
         payables = client.get("/api/v1/financial-documents?kind=PAYABLE", headers=headers)
         assert payables.status_code == 200, payables.text
         assert payables.json()["items"][0]["outstanding_amount"] == "0.00"
