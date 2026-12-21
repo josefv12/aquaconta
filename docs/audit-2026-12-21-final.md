@@ -271,6 +271,23 @@ Base `aquaconta`, rama principal `br-hidden-hall-awx34z68`; los conteos y cálcu
 1. Confirmar que Render publique `26e4c8b` en API y web productivas y volver a consultar salud/logs después de ese despliegue.
 2. La validación visual autenticada del ciclo con datos reales sigue pendiente en E2E: no hay credenciales técnicas independientes para un BIOFLOC staging. No se copian secretos productivos a E2E.
 3. La aceptación contable especializada (inventario biológico, producción en proceso, cosecha, costo de ventas, activos/depreciación y financiación) sigue requiriendo revisión profesional.
-4. Revisar y resolver las cinco vulnerabilidades de dependencias notificadas en el build de Vercel de BIOFLOC ERP.
+4. **Resuelto en BIOFLOC ERP** el 21/12/2026: se actualizó el lockfile, `npm audit` reportó 0 vulnerabilidades, CI ahora exige `npm audit --audit-level=moderate` y Vercel publicó el commit `ea89d9d` en READY.
 
 No se modificó BIOFLOC ERP, no se alteraron filas fuente ni datos contables/productivos en Neon durante estas verificaciones.
+
+
+## 14. Cierre de vulnerabilidades npm de BIOFLOC ERP — 21/12/2026
+
+El build de Vercel mostró cinco vulnerabilidades del árbol frontend: dos moderadas, dos altas y una crítica. El informe npm identificó las cadenas afectadas como `react-router`, `react-router-dom`, `semver`, `source-map-js` y `vite`.
+
+La corrección se probó en un sandbox aislado, sin cambiar `package.json` ni hacer upgrades mayores. Solo se actualizó `frontend/package-lock.json` con versiones compatibles dentro de los rangos declarados:
+- `react-router` y `react-router-dom`: 7.18.8.
+- `semver`: 6.3.2.
+- `source-map-js`: 1.3.0.
+- `vite`: 7.3.8.
+
+Validación aislada: `npm audit` informó 0 vulnerabilidades; `npm run build` pasó con TypeScript y Vite. Después se publicó el lockfile a `main` en el commit `f94edfad2525f15be192649963b35f22654eb041`; Vercel creó el deploy de producción `dpl_BFrzBipEiYBZyyDGGcvdFeT7CW7A` en READY y la instalación volvió a informar 0 vulnerabilidades.
+
+Para prevenir regresiones se añadió `npm audit --audit-level=moderate` al job frontend de `.github/workflows/ci.yml`. El commit `ea89d9dd76f2ba7cd9d2b501bb3ffdbd6750d36a` también quedó desplegado en Vercel como producción READY (`dpl_35ECfeZnut554Z49hMpgTX3dbskd`); el CI #721 pasó backend y frontend.
+
+Se mantiene un warning de npm sobre el script de instalación de `esbuild@0.28.2` no incluido aún en `allowScripts`; el build se completó correctamente y no es una vulnerabilidad reportada por `npm audit`. No se autorizó el script automáticamente.
