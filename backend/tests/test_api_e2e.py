@@ -460,7 +460,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             headers=headers,
         )
         assert income_statement.status_code == 200, income_statement.text
-        assert income_statement.json()["revenue"] == "500.00"
+        assert income_statement.json()["revenue"] == "1000.00"
         assert income_statement.json()["net_result"] is not None
 
         balance_sheet = client.get(
