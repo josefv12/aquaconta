@@ -469,6 +469,8 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
                 "reference": reference, "amount": amount,
             }, headers=headers)
             assert statement.status_code == 201, statement.text
+            detail = client.get(f"/api/v1/cash-reconciliations/{reconciliation_id}", headers=headers)
+            assert detail.status_code == 200, detail.text
             signed = float(amount)
             book_line = next(
                 row for row in detail.json()["book_movements"]
