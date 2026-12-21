@@ -406,7 +406,7 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         overlap_budget_id = overlap_budget.json()["id"]
         overlap_line = client.post(f"/api/v1/budgets/{overlap_budget_id}/lines", json={
             "account_id": accounts["5301"]["id"],
-            "production_cycle_id": integration_cycle_id if False else None,
+            "production_cycle_id": None,
             "planned_amount": "500.00",
         }, headers=headers)
         assert overlap_line.status_code == 201, overlap_line.text
