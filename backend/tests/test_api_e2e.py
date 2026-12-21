@@ -459,9 +459,13 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         reconciliation_id = reconciliation.json()["id"]
         detail = client.get(f"/api/v1/cash-reconciliations/{reconciliation_id}", headers=headers)
         assert detail.status_code == 200, detail.text
+        # A bank statement may aggregate multiple posted voucher lines into one
+        # statement movement. Reconcile each individual ledger movement against
+        # its own statement line so the immutable voucher trail is preserved.
         statement_specs = [
             ("Desembolso", "E2E-DISB", "1200.00"),
-            ("Pago cuota", "E2E-PAY", f"-{total_payment}"),
+            ("Abono parcial cuota 1", "E2E-PAY-1", f"-{first_payment_total}"),
+            ("Abono saldo cuota 1", "E2E-PAY-2", f"-{second_payment_total}"),
         ]
         for description, reference, amount in statement_specs:
             statement = client.post(f"/api/v1/cash-reconciliations/{reconciliation_id}/lines", json={
@@ -471,11 +475,10 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
             assert statement.status_code == 201, statement.text
             detail = client.get(f"/api/v1/cash-reconciliations/{reconciliation_id}", headers=headers)
             assert detail.status_code == 200, detail.text
-            signed = float(amount)
             book_movements = detail.json()["book_movements"]
             candidates = [
                 row for row in book_movements
-                if abs(Decimal(row["amount"]) - Decimal(amount)) < Decimal("0.01")
+                if Decimal(row["amount"]) == Decimal(amount) and not row["matched"]
             ]
             assert candidates, (
                 f"No se encontró movimiento contable para {description} ({amount}). "
