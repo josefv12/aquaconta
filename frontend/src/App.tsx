@@ -499,7 +499,6 @@ function BioflocIntegrationPage({token}:{token:string}) {
     <div className="page-heading"><div><div className="eyebrow">INTEGRACIÓN OPERATIVA</div><h1>Ciclos productivos</h1><p>Consulta lotes, cosechas y costos operativos sincronizados desde Biofloc ERP.</p></div><button className="login-submit" onClick={()=>void synchronize()} disabled={syncing||loading||!data?.connected_configured}>{syncing?'Sincronizando…':'Sincronizar Biofloc'}</button></div>
     {error&&<div className="login-error account-alert">{error}</div>}
     {message&&<div className="notice"><ShieldCheck size={17}/><span>{message}</span></div>}
-    <CycleFinancialOverview token={token}/><CycleComparison token={token}/>
     {loading?<div className="panel table-empty">Consultando estado de la integración…</div>:<>
       <div className="notice"><Activity size={17}/><span><b>{data?.connected_configured?'Conexión configurada':'Falta configuración'}</b> · Los datos se importan en modo espejo. Esta sincronización no crea comprobantes contables ni modifica Biofloc.</span></div>
       {data?.last_sync?.status==='FAILED'&&data.last_sync.error_summary&&<div className="login-error account-alert">La última sincronización falló: {data.last_sync.error_summary}</div>}
