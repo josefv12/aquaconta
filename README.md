@@ -78,7 +78,7 @@ Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revis
 
 ## Calidad
 - GitHub Actions ejecuta compilación backend, pruebas backend, auditoría de dependencias frontend y build TypeScript/Vite.
-- CI de la rama `feature/accounting-foundation`, commit funcional `9396b90`: backend **163 pruebas aprobadas**, compilación correcta; frontend build aprobado, `npm audit` con 0 vulnerabilidades y 3 pruebas Playwright aprobadas.
+- CI de la rama `feature/accounting-foundation`, commit funcional `821582a`: backend **188 pruebas aprobadas** con PostgreSQL efímero y migraciones; frontend build TypeScript/Vite aprobado, `npm audit` con 0 vulnerabilidades y 3 pruebas Playwright aprobadas.
 - No se deben crear datos de prueba en la base productiva.
 - Las pruebas funcionales autenticadas requieren terceros y comprobantes reales de prueba autorizados.
 
