@@ -83,3 +83,5 @@
 .loan-reference{display:block;margin-top:4px;color:#8a968d;font-size:9px}.loan-reference{font-variant-numeric:tabular-nums}
 
 .voucher-status.reversed{background:#f4ece9;color:#8a594c}
+
+.user-invite-panel{margin-bottom:16px}.user-invite-panel textarea{display:block;width:100%;margin:15px 0 10px;border:1px solid #dfe7e1;border-radius:8px;padding:10px;color:#40564a;font:11px 'DM Sans',sans-serif;overflow-wrap:anywhere;resize:vertical}.user-invite-panel .login-submit{padding:0 16px}.activate-link{display:flex;align-items:center;justify-content:center;text-decoration:none;padding:0 15px}
