@@ -271,8 +271,8 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
 type CycleFinancialView = {
   cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null;estimated_harvest_date:string|null}
   month:string
-  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_cost_of_sales:string;accounting_production_cost:string;accounting_operating_expenses:string;accounting_gross_profit:string;accounting_gross_margin_percent:number|null;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null;break_even_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};cost_snapshot_at:string|null}
-  monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;biofloc_source_expenses:string;biofloc_source_expense_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_net_result:string}
+  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_cost_of_sales:string;accounting_production_cost:string;accounting_operating_expenses:string;accounting_gross_profit:string;accounting_gross_margin_percent:number|null;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null;break_even_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};allocated_biofloc_expenses:string;allocated_biofloc_expense_movements:number;cost_snapshot_at:string|null}
+  monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;biofloc_source_expenses:string;biofloc_source_expense_movements:number;biofloc_allocated_expenses:string;biofloc_allocated_expense_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_net_result:string}
   projected:{status:string;active_cycle_budget_remaining:string;projected_total_cost_at_harvest:string|null;projection_basis:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;estimated_harvest_date:string|null;harvest_target_date:string|null;complete_through_harvest:boolean;note:string}
 }
 function CycleFinancialOverview({token}:{token:string}) {
@@ -332,7 +332,7 @@ function CycleFinancialOverview({token}:{token:string}) {
             <div><span>Alimento</span><b>{money.format(Number(view.accumulated.cost_components.feed))}</b></div>
             <div><span>Insumos Biofloc</span><b>{money.format(Number(view.accumulated.cost_components.biofloc_inputs))}</b></div>
             <div><span>Otros costos directos</span><b>{money.format(Number(view.accumulated.cost_components.other_direct))}</b></div>
-            <div><span>Costos de estanque sin asignar</span><b>{money.format(Number(view.accumulated.cost_components.tank_unallocated))}</b></div>
+            <div><span>Costos de estanque sin asignar</span><b>{money.format(Number(view.accumulated.cost_components.tank_unallocated))}</b></div><div><span>Gastos Biofloc distribuidos a este ciclo</span><b>{money.format(Number(view.accumulated.allocated_biofloc_expenses))}</b><small>{view.accumulated.allocated_biofloc_expense_movements} asignaciones · separado del costo directo y contable</small></div>
             <div><span>Costo de ventas contabilizado</span><b>{money.format(Number(view.accumulated.accounting_cost_of_sales))}</b></div>
             <div><span>Costos de producción contabilizados</span><b>{money.format(Number(view.accumulated.accounting_production_cost))}</b></div>
             <div><span>Gastos operativos contabilizados</span><b>{money.format(Number(view.accumulated.accounting_operating_expenses))}</b></div>
@@ -345,7 +345,7 @@ function CycleFinancialOverview({token}:{token:string}) {
           <div className="panel-heading"><div><h3>Mes seleccionado</h3><p>{view.month}</p></div></div>
           <div className="dashboard-period-summary">
             <div><span>Consumo de inventario Biofloc</span><b>{money.format(Number(view.monthly.biofloc_inventory_consumption))}</b></div>
-            <div><span>Movimientos de consumo</span><b>{view.monthly.biofloc_issue_movements}</b></div><div><span>Gastos reportados por Biofloc</span><b>{money.format(Number(view.monthly.biofloc_source_expenses))}</b></div><div><span>Registros de gastos</span><b>{view.monthly.biofloc_source_expense_movements}</b></div>
+            <div><span>Movimientos de consumo</span><b>{view.monthly.biofloc_issue_movements}</b></div><div><span>Gastos reportados por Biofloc</span><b>{money.format(Number(view.monthly.biofloc_source_expenses))}</b></div><div><span>Registros de gastos</span><b>{view.monthly.biofloc_source_expense_movements}</b></div><div><span>Gastos Biofloc distribuidos al ciclo</span><b>{money.format(Number(view.monthly.biofloc_allocated_expenses))}</b><small>{view.monthly.biofloc_allocated_expense_movements} asignaciones</small></div>
             <div><span>Costos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_cost))}</b></div>
             <div><span>Ingresos contabilizados</span><b>{money.format(Number(view.monthly.accounting_posted_revenue))}</b></div><div><span>Resultado contable del mes</span><b>{money.format(Number(view.monthly.accounting_net_result))}</b></div>
           </div>
