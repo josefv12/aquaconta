@@ -1,7 +1,12 @@
 import pytest
 from fastapi import HTTPException
 
-from app.api.integrations_biofloc import _count_source_records, _record_values, _validate_source_rows
+from app.api.integrations_biofloc import (
+    _count_source_records,
+    _record_values,
+    _validate_source_rows,
+    _validate_sync_write_counts,
+)
 
 
 def test_validate_source_rows_accepts_empty_complete_snapshot():
@@ -61,3 +66,20 @@ def test_sync_read_count_counts_each_source_entity_row_once():
         "ventas": [{"id": 9}],
     }
     assert _count_source_records(entities) == 4
+
+
+def test_sync_write_counts_rejects_dropped_source_rows_with_entity_diagnostic():
+    with pytest.raises(HTTPException) as exc:
+        _validate_sync_write_counts(
+            {"biometrias": 12, "gastos": 3},
+            {"biometrias": 12, "gastos": 2},
+        )
+    assert exc.value.status_code == 502
+    assert "gastos: 2/3" in exc.value.detail
+
+
+def test_sync_write_counts_accepts_complete_entity_snapshots():
+    _validate_sync_write_counts(
+        {"biometrias": 12, "gastos": 3},
+        {"biometrias": 12, "gastos": 3},
+    )
