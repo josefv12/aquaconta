@@ -47,7 +47,7 @@ El simulador permite introducir kg previstos y comparar precios de COP 9.000, 10
 - Los presupuestos activos quedan congelados; para modificarlos se crea una nueva versión.
 
 ## Migraciones Neon
-Migraciones 001–024 (incluye la versión suplementaria 009a):
+Migraciones aplicadas en producción: 001–024, la versión suplementaria 009a y la 026:
 1. Núcleo contable.
 2. Integridad contable.
 3. Autenticación.
@@ -72,6 +72,7 @@ Migraciones 001–024 (incluye la versión suplementaria 009a):
 22. Metadatos de terceros y referencias externas de comprobantes.
 23. Deduplicación de claves foráneas equivalentes a terceros.
 24. Clasificación explícita de flujo de efectivo y cuenta de obligaciones financieras corrientes 2103.
+26. Gestión segura de usuarios temporales, invitaciones de activación de un solo uso y rol `INTEGRATION_OPERATOR` de privilegios mínimos.
 
 Las migraciones son explícitas; la API no modifica el esquema al iniciar. Revisar y verificar cada migración antes de ejecutarla en un entorno.
 
