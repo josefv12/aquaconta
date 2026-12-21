@@ -304,19 +304,49 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         principal = first["principal_due"]
         interest = first["interest_due"]
         total_payment = str((Decimal(principal) + Decimal(interest)).quantize(Decimal("0.01")))
+        principal_partial = str((Decimal(principal) / Decimal("2")).quantize(Decimal("0.01")))
+        interest_partial = str((Decimal(interest) / Decimal("2")).quantize(Decimal("0.01")))
+        principal_remaining = str((Decimal(principal) - Decimal(principal_partial)).quantize(Decimal("0.01")))
+        interest_remaining = str((Decimal(interest) - Decimal(interest_partial)).quantize(Decimal("0.01")))
+        partial_total = str((Decimal(principal_partial) + Decimal(interest_partial)).quantize(Decimal("0.01")))
+        partial_voucher = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("2201", principal_partial, "0", "Abono parcial capital"),
+             ("5301", interest_partial, "0", "Abono parcial interés"),
+             ("1102", "0", partial_total, "Pago parcial banco")],
+            "Pago parcial primera cuota E2E", "PAYMENT", lender_id,
+        )
+        partial_payment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
+            "installment_id": first["id"], "payment_voucher_id": partial_voucher,
+            "principal_amount": principal_partial, "interest_amount": interest_partial,
+            "memo": "Primer abono parcial E2E",
+        }, headers=headers)
+        assert partial_payment.status_code == 201, partial_payment.text
         payment_voucher = _posted_voucher(
             client, headers, period_id, today, accounts,
-            [("2201", principal, "0", "Abono capital"),
-             ("5301", interest, "0", "Interés"),
+            [("2201", principal_remaining, "0", "Saldo capital"),
+             ("5301", interest_remaining, "0", "Saldo interés"),
              ("1102", "0", total_payment, "Pago banco")],
-            "Pago primera cuota E2E", "PAYMENT", lender_id,
+            "Pago saldo primera cuota E2E", "PAYMENT", lender_id,
         )
         loan_payment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
             "installment_id": first["id"], "payment_voucher_id": payment_voucher,
-            "principal_amount": principal, "interest_amount": interest,
-            "memo": "Primera cuota E2E",
+            "principal_amount": principal_remaining, "interest_amount": interest_remaining,
+            "memo": "Liquidación primera cuota E2E",
         }, headers=headers)
         assert loan_payment.status_code == 201, loan_payment.text
+        overpayment_voucher = _posted_voucher(
+            client, headers, period_id, today, accounts,
+            [("2201", "0.01", "0", "Intento excedente capital"),
+             ("1102", "0", "0.01", "Salida excedente")],
+            "Intento sobrepago cuota E2E", "PAYMENT", lender_id,
+        )
+        overpayment = client.post(f"/api/v1/financial-loans/{loan_id}/payments", json={
+            "installment_id": first["id"], "payment_voucher_id": overpayment_voucher,
+            "principal_amount": "0.01", "interest_amount": "0.00",
+            "memo": "No debe superar capital de cuota",
+        }, headers=headers)
+        assert overpayment.status_code == 409
         portion = client.get(f"/api/v1/financial-loans/current-portion?as_of_date={today.isoformat()}", headers=headers)
         assert portion.status_code == 200, portion.text
         assert portion.json()["ledger_reclassification_posted"] is False
