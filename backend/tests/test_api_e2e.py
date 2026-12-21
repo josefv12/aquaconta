@@ -403,6 +403,21 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert cash_flow.json()["is_fully_classified"] is False
         assert cash_flow.json()["unclassified_entries"]
 
+        # Historical cash-flow reporting must retain posted lines when an account
+        # is later deactivated; otherwise the report no longer reconciles to cash.
+        with engine.begin() as connection:
+            connection.execute(text("""
+                UPDATE chart_of_accounts SET is_active=FALSE
+                WHERE code='4101' AND business_id=(SELECT id FROM businesses LIMIT 1)
+            """))
+        cash_flow_with_inactive_account = client.get(
+            f"/api/v1/reports/cash-flow?start_date={today.isoformat()}&end_date={today.isoformat()}",
+            headers=headers,
+        )
+        assert cash_flow_with_inactive_account.status_code == 200, cash_flow_with_inactive_account.text
+        assert cash_flow_with_inactive_account.json()["is_reconciled"] is True
+        assert cash_flow_with_inactive_account.json()["reconciliation_difference"] == "0.00"
+
         readiness = client.get(f"/api/v1/periods/annual-close-readiness/{today.year}", headers=headers)
         assert readiness.status_code == 200, readiness.text
         assert readiness.json()["ready"] is False
