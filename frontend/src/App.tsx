@@ -65,7 +65,7 @@ function LoginScreen({ onLogin }: { onLogin: (session: Session) => void }) {
 }
 
 function Dashboard({ session, onLogout }: { session: Session; onLogout: () => void }) {
-  const [active, setActive] = useState('Panel principal')
+  const [active, setActive] = useState(session.business.role === 'INTEGRATION_OPERATOR' ? 'Ciclos productivos' : 'Panel principal')
   const [menuOpen, setMenuOpen] = useState(false)
   const [period, setPeriod] = useState('Este mes')
   const [dashboardData,setDashboardData]=useState<{cash:number;revenue:number;expenses:number;receivables:number;cycles:Array<{cycle_code:string;status:string;direct_cost?:string|null;harvested_kg?:string|null;sold_kg?:string|null;cost_per_kg?:string|null}>;movements:Array<{id:string;date:string;voucher_number:number;description:string;memo:string|null;amount:string;account_name:string}>;warnings:string[]}|null>(null)
@@ -114,7 +114,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
     <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><Fish size={23}/></div><div><strong>AquaConta</strong><small>GESTIÓN FINANCIERA</small></div></div>
       <div className="business-switch"><div className="business-avatar">AC</div><div><b>{session.business.name}</b><small>Cuenta principal</small></div><ChevronDown size={16}/></div>
-      <nav>{sections.filter(section => section.title !== 'ADMINISTRACIÓN' || ['OWNER','ADMIN'].includes(session.business.role)).map(section => <div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item => <button key={item.label} className={`nav-link ${active === item.label ? 'selected' : ''}`} onClick={() => { setActive(item.label); setMenuOpen(false) }}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav>
+      <nav>{sections.filter(section => session.business.role === 'INTEGRATION_OPERATOR' ? section.title === 'GENERAL' : section.title !== 'ADMINISTRACIÓN' || ['OWNER','ADMIN'].includes(session.business.role)).map(section => <div className="nav-section" key={section.title}><span className="nav-heading">{section.title}</span>{section.items.map(item => <button key={item.label} className={`nav-link ${active === item.label ? 'selected' : ''}`} onClick={() => { setActive(item.label); setMenuOpen(false) }}><item.icon size={18}/><span>{item.label}</span></button>)}</div>)}</nav>
       <div className="sidebar-bottom"><button className="nav-link"><Settings size={18}/>Configuración</button><button className="nav-link"><CircleHelp size={18}/>Ayuda</button><div className="profile"><div className="profile-avatar">{session.user.full_name.slice(0,1).toUpperCase()}</div><div><b>{session.user.full_name}</b><small>{session.business.role}</small></div><button className="logout-icon" title="Cerrar sesión" onClick={onLogout}><LogOut size={16}/></button></div></div>
     </aside>
     <main className="main">
