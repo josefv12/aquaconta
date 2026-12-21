@@ -16,7 +16,8 @@ from app.db.session import get_db
 from app.models.accounting import ProductionCycleMirror
 
 router = APIRouter(prefix="/integrations/biofloc", tags=["Integración Biofloc"])
-WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT", "INTEGRATION_OPERATOR"}\nALLOCATION_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
+WRITE_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT", "INTEGRATION_OPERATOR"}
+ALLOCATION_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
 AQUACONTA_TARGET_CYCLE_WEEKS = 20
 
 
