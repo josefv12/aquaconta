@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.deps import AuthContext
-from app.api.integrations_biofloc import (biofloc_cycle_financial, cycle_harvest_target_date, has_continuous_budget_coverage)
+from app.api.integrations_biofloc import (biofloc_cycle_financial, cycle_harvest_target_date, has_continuous_budget_coverage, _accounting_cost_per_kg_sold)
 
 
 class FakeMappings:
@@ -225,3 +225,13 @@ def test_budget_ending_at_default_target_does_not_cover_source_harvest_date():
         date(2026, 12, 20),
         cycle_harvest_target_date(date(2026, 10, 14), None, date(2027, 4, 14)),
     )
+
+
+
+def test_accounting_cost_per_kg_sold_uses_cost_of_sales_not_all_cycle_costs():
+    # Other operating/production costs are deliberately excluded from cost of sales per kg.
+    assert _accounting_cost_per_kg_sold(Decimal("400.00"), Decimal("10")) == Decimal("40.00")
+
+
+def test_accounting_cost_per_kg_sold_is_not_calculable_without_sales_volume():
+    assert _accounting_cost_per_kg_sold(Decimal("400.00"), Decimal("0")) is None
