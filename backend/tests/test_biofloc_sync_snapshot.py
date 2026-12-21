@@ -83,3 +83,34 @@ def test_sync_write_counts_accepts_complete_entity_snapshots():
         {"biometrias": 12, "gastos": 3},
         {"biometrias": 12, "gastos": 3},
     )
+
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "expected"),
+    [
+        ("2026-11-29T00:32:00Z", "2026-11-28"),
+        ("2026-12-10T00:02:00Z", "2026-12-09"),
+        ("2026-12-08T23:50:00Z", "2026-12-08"),
+    ],
+)
+def test_source_event_timestamp_is_normalized_to_bogota_calendar_date(timestamp, expected):
+    values = _record_values(
+        "alimentaciones",
+        {"id": 63, "lote_id": 2, "fecha_hora": timestamp, "cantidad": "2.2"},
+        cycle_by_id={},
+        reference_cycle_by_key={},
+        product_units={},
+    )
+    assert values[3].isoformat() == expected
+
+
+def test_source_date_only_is_preserved_as_business_date():
+    values = _record_values(
+        "alimentaciones",
+        {"id": 64, "lote_id": 2, "fecha": "2026-11-28", "cantidad": "2.2"},
+        cycle_by_id={},
+        reference_cycle_by_key={},
+        product_units={},
+    )
+    assert values[3].isoformat() == "2026-11-28"
