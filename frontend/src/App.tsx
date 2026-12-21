@@ -271,7 +271,7 @@ function ProductionTrendCharts({history}:{history:BioflocHistory|null}) {
 type CycleFinancialView = {
   cycle:{id:string;source_cycle_id:string;cycle_code:string;status:string;stocking_date:string|null;closing_date:string|null;estimated_harvest_date:string|null}
   month:string
-  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_cost_of_sales:string;accounting_production_cost:string;accounting_operating_expenses:string;accounting_gross_profit:string;accounting_gross_margin_percent:number|null;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null;break_even_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};allocated_biofloc_expenses:string;allocated_biofloc_expense_movements:number;cost_snapshot_at:string|null}
+  accumulated:{biofloc_direct_cost:string;accounting_posted_cost:string;accounting_cash_paid:string;accounting_posted_revenue:string;accounting_cost_of_sales:string;accounting_production_cost:string;accounting_operating_expenses:string;accounting_gross_profit:string;accounting_gross_margin_percent:number|null;accounting_net_result:string;accounting_net_margin_percent:number|null;accounting_cost_per_kg_sold:string|null;break_even_revenue:string;harvested_kg:string|null;sold_kg:string|null;cost_per_kg:string|null;cost_components:{fingerlings:string;feed:string;biofloc_inputs:string;other_direct:string;tank_unallocated:string};allocated_biofloc_expenses:string;allocated_biofloc_expense_movements:number;cost_snapshot_at:string|null}
   monthly:{biofloc_inventory_consumption:string;biofloc_issue_movements:number;biofloc_source_expenses:string;biofloc_source_expense_movements:number;biofloc_allocated_expenses:string;biofloc_allocated_expense_movements:number;accounting_posted_cost:string;accounting_posted_revenue:string;accounting_net_result:string}
   projected:{status:string;active_cycle_budget_remaining:string;projected_total_cost_at_harvest:string|null;projection_basis:string;budgets:{name:string;period_start:string;period_end:string;planned_amount:string;actual_posted:string;remaining:string}[];budget_coverage_end:string|null;cycle_closing_date:string|null;estimated_harvest_date:string|null;harvest_target_date:string|null;complete_through_harvest:boolean;note:string}
 }
@@ -317,6 +317,7 @@ function CycleFinancialOverview({token}:{token:string}) {
     </div>
     {error&&<div className="login-error account-alert">{error}</div>}
     {loading?<div className="table-empty">Calculando perspectivas financieras…</div>:!view?<div className="empty-state"><b>No hay ciclos disponibles</b><span>Sincroniza Biofloc para consultar la información financiera por ciclo.</span></div>:<>
+      <CyclePricingScenarios view={view}/>
       <div className="metric-grid">
         <Metric title="Costo operativo acumulado" value={money.format(Number(view.accumulated.biofloc_direct_cost))} icon={<Package/>} note="Costo directo informado por Biofloc" tone="blue"/>
         <Metric title="Costos contables acumulados" value={money.format(Number(view.accumulated.accounting_posted_cost))} icon={<BookOpen/>} note="Comprobantes contabilizados y vinculados" tone="orange"/>
@@ -365,6 +366,41 @@ function CycleFinancialOverview({token}:{token:string}) {
         <p className="cash-note">{view.projected.note} {view.projected.projection_basis}</p>
       </section>
     </>}
+  </section>
+}
+
+
+function CyclePricingScenarios({view}:{view:CycleFinancialView}) {
+  const [plannedKg,setPlannedKg]=useState(view.accumulated.harvested_kg||'')
+  const [price,setPrice]=useState('10000')
+  useEffect(()=>setPlannedKg(view.accumulated.harvested_kg||''),[view.cycle.source_cycle_id,view.accumulated.harvested_kg])
+  const kg=Math.max(0,Number(plannedKg)||0)
+  const operationalCost=Number(view.accumulated.biofloc_direct_cost||0)+Number(view.accumulated.allocated_biofloc_expenses||0)
+  const remaining=Number(view.projected.active_cycle_budget_remaining||0)
+  const hasFutureCoverage=Boolean(view.projected.complete_through_harvest)
+  const estimatedTotal=operationalCost+(hasFutureCoverage?remaining:0)
+  const salePrice=Math.max(0,Number(price)||0)
+  const revenue=kg*salePrice
+  const profit=revenue-estimatedTotal
+  const breakEven=kg>0?estimatedTotal/kg:null
+  const roi=estimatedTotal>0?profit/estimatedTotal*100:null
+  const prices=[9000,10000,11000,12000]
+  return <section className="panel">
+    <div className="panel-heading"><div><h2>Rentabilidad y simulador de precios</h2><p>Escenarios gerenciales calculados con costo operativo Biofloc y gastos distribuidos. No se mezclan con asientos contables.</p></div><span className="muted-tag">Simulación · COP</span></div>
+    <div className="voucher-meta">
+      <label>Kilogramos que planeas vender<input type="number" min="0" step="0.01" value={plannedKg} onChange={e=>setPlannedKg(e.target.value)} placeholder="Ingresa kg esperados"/></label>
+      <label>Precio de venta por kg<input type="number" min="0" step="1" value={price} onChange={e=>setPrice(e.target.value)}/></label>
+    </div>
+    <div className="metric-grid">
+      <Metric title="Costo operativo considerado" value={money.format(estimatedTotal)} icon={<Package/>} note={hasFutureCoverage?'Costo Biofloc + presupuesto futuro disponible':'Costo Biofloc + gastos distribuidos; proyección futura no cubierta'} tone="blue"/>
+      <Metric title="Precio de equilibrio" value={breakEven===null?'Ingresa kg':money.format(breakEven)} icon={<ChartNoAxesCombined/>} note="Precio mínimo por kg para cubrir el costo considerado" tone="orange"/>
+      <Metric title="Ingreso simulado" value={kg>0?money.format(revenue):'Ingresa kg'} icon={<ArrowDownLeft/>} note="Kg planeados × precio seleccionado" tone="green"/>
+      <Metric title="Utilidad simulada" value={kg>0?money.format(profit):'Ingresa kg'} icon={<Activity/>} note="Ingreso menos costo considerado" tone={profit>=0?'green':'red'}/>
+      <Metric title="Margen simulado" value={kg>0&&revenue>0?(profit/revenue*100).toLocaleString('es-CO',{maximumFractionDigits:2})+'%':'No calculable'} icon={<ChartNoAxesCombined/>} note="Utilidad simulada ÷ ingreso" tone="purple"/>
+      <Metric title="Rentabilidad sobre costo" value={roi===null?'No calculable':roi.toLocaleString('es-CO',{maximumFractionDigits:2})+'%'} icon={<Activity/>} note="Utilidad simulada ÷ costo considerado" tone="blue"/>
+    </div>
+    <div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Precio COP/kg</th><th>Ingreso estimado</th><th>Utilidad / pérdida</th><th>Margen</th><th>Punto de equilibrio</th></tr></thead><tbody>{prices.map(p=>{const sales=kg*p,net=sales-estimatedTotal;return <tr key={p}><td>{money.format(p)}</td><td>{kg>0?money.format(sales):'Ingresa kg'}</td><td>{kg>0?money.format(net):'—'}</td><td>{kg>0&&sales>0?(net/sales*100).toLocaleString('es-CO',{maximumFractionDigits:2})+'%':'—'}</td><td>{breakEven===null?'—':breakEven<=p?'Alcanzado':'No alcanzado'}</td></tr>})}</tbody></table></div>
+    <p className="cash-note">El punto de equilibrio en kg se calcula como costo considerado ÷ precio seleccionado: {kg>0&&salePrice>0?Math.ceil(estimatedTotal/salePrice).toLocaleString('es-CO')+' kg':'ingresa kg y precio'}. La simulación no es una venta contabilizada ni una utilidad realizada. El costo futuro solo se incorpora cuando el presupuesto activo cubre continuamente hasta la cosecha.</p>
   </section>
 }
 
