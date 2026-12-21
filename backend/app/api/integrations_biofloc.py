@@ -153,6 +153,68 @@ def annotate_biometry_quality(biometry_history: list[dict], minimum_weight_ratio
     return valid
 
 
+def estimate_mortality_biomass(
+    mortality_rows: list[dict],
+    valid_biometrics: list[dict],
+    stocking_date: date | None,
+    initial_weight_g: Decimal,
+) -> tuple[list[dict], Decimal]:
+    """Estimate removed biomass per mortality using the closest valid weight reference.
+
+    Ties prefer the measurement on or before the mortality date, avoiding a
+    retrospective estimate when an equally close previous measurement exists.
+    Original source rows are not modified.
+    """
+    total_removed_kg = Decimal("0")
+    estimates: list[dict] = []
+    initial_reference = ({
+        "id": "PESO_INICIAL_LOTE",
+        "measured_at": stocking_date.isoformat(),
+        "average_weight_g": initial_weight_g,
+        "reference_source": "PESO_INICIAL_LOTE",
+    } if stocking_date and initial_weight_g > 0 else None)
+    reference_rows = ([initial_reference] if initial_reference else []) + valid_biometrics
+
+    for mortality in mortality_rows:
+        occurred_at = mortality.get("occurred_at") or mortality.get("event_date")
+        mortality_date = _as_date(occurred_at)
+        candidates = []
+        for biometric in reference_rows:
+            biometric_date = _as_date(biometric.get("measured_at"))
+            if mortality_date and biometric_date:
+                candidates.append((
+                    abs((biometric_date - mortality_date).days),
+                    biometric_date > mortality_date,
+                    biometric_date,
+                    biometric,
+                ))
+        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else None
+        nearest_date = _as_date(nearest.get("measured_at")) if nearest else None
+        reference_weight = nearest["average_weight_g"] if nearest else None
+        fish_count = Decimal(str(mortality.get("quantity") or 0))
+        estimated_kg = (
+            fish_count * Decimal(str(reference_weight)) / Decimal("1000")
+            if reference_weight is not None else None
+        )
+        if estimated_kg is not None:
+            total_removed_kg += estimated_kg
+        estimates.append({
+            "mortality_id": mortality.get("source_id"),
+            "date": mortality_date.isoformat() if mortality_date else None,
+            "fish_count": fish_count,
+            "reference_biometry_date": nearest_date.isoformat() if nearest_date else None,
+            "reference_average_weight_g": reference_weight,
+            "reference_source": nearest.get("reference_source", "BIOMETRIA") if nearest else None,
+            "reference_days_difference": abs((nearest_date - mortality_date).days) if nearest_date and mortality_date else None,
+            "estimated_biomass_removed_kg": estimated_kg,
+            "estimate_timing": (
+                "POSTERIOR" if nearest_date and nearest_date > mortality_date else "ANTERIOR_OR_SAME"
+            ) if nearest and mortality_date else "UNKNOWN",
+        })
+
+    return estimates, total_removed_kg
+
+
 def _seeded_fish_count(lot_payload: dict) -> int:
     """Prefer the actual seeded count, including an explicit zero."""
     value = lot_payload.get("cantidad_sembrada")
@@ -711,7 +773,7 @@ def biofloc_cycle_history(
         WHERE business_id=:business_id AND source_entity='lotes' AND source_id=:cycle_id
     """), params).mappings().first()
     lot_payload = lot_row["payload"] if lot_row and isinstance(lot_row["payload"],dict) else (json.loads(lot_row["payload"]) if lot_row else {})
-    stocked = Decimal(str(lot_payload.get("cantidad_sembrada") or lot_payload.get("cantidad_prevista") or 0))
+    stocked = Decimal(_seeded_fish_count(lot_payload))
     stocking_date = _as_date(lot_payload.get("fecha_siembra"))
     weekly_reference = [14,20,28,34,34,37,41,45,53,60,73,75,77,79,80,82,84,85,87,88]
     base_stock = Decimal("2570")
@@ -747,41 +809,9 @@ def biofloc_cycle_history(
     harvested_biomass_kg = Decimal(str(harvest_totals["biomass_kg"] or 0))
     current_population = max(Decimal("0"), stocked - mortality_total - harvested_fish)
     current_biomass_kg = current_population * latest_valid_weight / Decimal("1000") if latest_valid_weight is not None else None
-    mortality_biomass_estimated_kg = Decimal("0")
-    mortality_estimates = []
-    initial_reference = ({
-        "id": "PESO_INICIAL_LOTE",
-        "measured_at": stocking_date.isoformat(),
-        "average_weight_g": initial_weight_g,
-        "reference_source": "PESO_INICIAL_LOTE",
-    } if stocking_date and initial_weight_g > 0 else None)
-    for mortality in mortality_rows:
-        mortality_date = _as_date(mortality["occurred_at"] or mortality["event_date"])
-        candidates = []
-        reference_rows = ([initial_reference] if initial_reference else []) + valid_biometrics
-        for biometric in reference_rows:
-            biometric_date = _as_date(biometric.get("measured_at"))
-            if mortality_date and biometric_date:
-                candidates.append((abs((biometric_date - mortality_date).days), biometric_date > mortality_date,
-                                   biometric_date, biometric))
-        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else None
-        nearest_date = _as_date(nearest.get("measured_at")) if nearest else None
-        reference_weight = nearest["average_weight_g"] if nearest else None
-        estimated_kg = (Decimal(str(mortality["quantity"] or 0)) * reference_weight / Decimal("1000")
-                        if reference_weight is not None else None)
-        if estimated_kg is not None:
-            mortality_biomass_estimated_kg += estimated_kg
-        mortality_estimates.append({
-            "mortality_id": mortality["source_id"],
-            "date": mortality_date.isoformat() if mortality_date else None,
-            "fish_count": Decimal(str(mortality["quantity"] or 0)),
-            "reference_biometry_date": nearest_date.isoformat() if nearest_date else None,
-            "reference_average_weight_g": reference_weight,
-            "reference_source": nearest.get("reference_source", "BIOMETRIA") if nearest else None,
-            "reference_days_difference": abs((nearest_date - mortality_date).days) if nearest_date and mortality_date else None,
-            "estimated_biomass_removed_kg": estimated_kg,
-            "estimate_timing": ("POSTERIOR" if nearest_date and nearest_date > mortality_date else "ANTERIOR_OR_SAME") if nearest and mortality_date else "UNKNOWN",
-        })
+    mortality_estimates, mortality_biomass_estimated_kg = estimate_mortality_biomass(
+        mortality_rows, valid_biometrics, stocking_date, initial_weight_g
+    )
     feed_total_kg = sum((Decimal(str(x["quantity"] or 0)) for x in feed_rows),Decimal("0"))
     biomass_gain_kg = (current_biomass_kg + mortality_biomass_estimated_kg + harvested_biomass_kg - initial_biomass_kg
                        if current_biomass_kg is not None else None)
