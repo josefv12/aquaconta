@@ -455,6 +455,33 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         assert completed.status_code == 200, completed.text
         assert completed.json()["status"] == "RECONCILED"
 
+        # An unmatched bank-statement line must prevent reconciliation closure.
+        unmatched_reconciliation = client.post("/api/v1/cash-reconciliations", json={
+            "account_id": accounts["1101"]["id"],
+            "period_start": today.isoformat(), "period_end": today.isoformat(),
+            "opening_balance": "0.00", "closing_balance": "1.00",
+            "notes": "Control de movimiento sin conciliar E2E",
+        }, headers=headers)
+        assert unmatched_reconciliation.status_code == 201, unmatched_reconciliation.text
+        unmatched_id = unmatched_reconciliation.json()["id"]
+        unmatched_line = client.post(
+            f"/api/v1/cash-reconciliations/{unmatched_id}/lines",
+            json={
+                "transaction_date": today.isoformat(),
+                "description": "Movimiento sin soporte en mayor",
+                "reference": "E2E-UNMATCHED",
+                "amount": "1.00",
+            },
+            headers=headers,
+        )
+        assert unmatched_line.status_code == 201, unmatched_line.text
+        blocked_completion = client.post(
+            f"/api/v1/cash-reconciliations/{unmatched_id}/complete",
+            headers=headers,
+        )
+        assert blocked_completion.status_code == 409
+
+
         income_statement = client.get(
             f"/api/v1/reports/income-statement?start_date={today.isoformat()}&end_date={today.isoformat()}",
             headers=headers,
