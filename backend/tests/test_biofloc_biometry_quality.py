@@ -221,3 +221,29 @@ def test_mortality_estimate_keeps_unresolvable_event_visible_without_fabricating
     assert estimates[0]["reference_source"] is None
     assert estimates[0]["estimate_timing"] == "UNKNOWN"
     assert total == Decimal("0")
+
+def test_nearest_valid_biometry_takes_precedence_over_closer_initial_weight():
+    from datetime import date
+
+    mortality_rows = [{
+        "source_id": "mort-nearest-biometry",
+        "event_date": date(2026, 10, 15),
+        "occurred_at": None,
+        "quantity": 20,
+    }]
+    valid_biometrics = [{
+        "id": "bio-next",
+        "measured_at": "2026-10-21",
+        "average_weight_g": Decimal("3.1"),
+    }]
+
+    estimates, total = estimate_mortality_biomass(
+        mortality_rows, valid_biometrics, date(2026, 10, 14), Decimal("1")
+    )
+
+    assert estimates[0]["reference_source"] == "BIOMETRIA"
+    assert estimates[0]["reference_biometry_date"] == "2026-10-21"
+    assert estimates[0]["reference_average_weight_g"] == Decimal("3.1")
+    assert estimates[0]["reference_days_difference"] == 6
+    assert estimates[0]["estimated_biomass_removed_kg"] == Decimal("0.062")
+    assert total == Decimal("0.062")
