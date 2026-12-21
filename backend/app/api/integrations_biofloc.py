@@ -130,6 +130,9 @@ def annotate_biometry_quality(biometry_history: list[dict], minimum_weight_ratio
             item["quality_flag"] = "PESO_NO_CALCULABLE"
             continue
         weight = Decimal(str(weight))
+        if not weight.is_finite() or weight <= 0:
+            item["quality_flag"] = "PESO_NO_CALCULABLE"
+            continue
         if previous_valid_weight is not None and weight < previous_valid_weight * minimum_weight_ratio:
             item["quality_flag"] = "POSIBLE_ERROR_DE_DIGITACION"
             continue
@@ -520,7 +523,7 @@ def biofloc_cycle_production(
     biometrics = db.execute(text("""
         SELECT source_id,event_date,payload FROM biofloc_source_records
         WHERE business_id=:business_id AND source_entity='biometrias' AND source_cycle_id=:cycle_id
-        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz DESC NULLS LAST,source_id::bigint DESC
+        ORDER BY NULLIF(payload->>'fecha_hora','')::timestamptz ASC NULLS LAST,source_id::bigint ASC
     """), {"business_id":str(ctx.business_id),"cycle_id":source_cycle_id}).mappings().all()
     mortalities = db.execute(text("""
         SELECT COALESCE(SUM(quantity),0) AS total,COUNT(*)::int AS events
@@ -543,7 +546,9 @@ def biofloc_cycle_production(
         history.append({"biometry_id":row["source_id"],"date":payload.get("fecha_hora") or row["event_date"],
                         "sample_count":sample_count,"sample_total_g":sample_total,
                         "average_weight_g":avg,"observations":payload.get("observaciones")})
-    latest=history[0] if history else None
+    valid_history=annotate_biometry_quality(history)
+    latest=valid_history[-1] if valid_history else None
+    history_for_display=list(reversed(history))
     mortality_count=Decimal(str(mortalities["total"] or 0))
     harvested_fish=Decimal(str(harvest["fish"] or 0))
     live_population=max(Decimal("0"),Decimal(seeded)-mortality_count-harvested_fish)
@@ -560,7 +565,7 @@ def biofloc_cycle_production(
         "stocked_fish":seeded,"mortality_count":mortality_count,
         "harvested_fish":harvested_fish,"estimated_live_population":live_population,
         "mortality_events":mortalities["events"],"latest_biometry":latest,
-        "biometry_history":history[:20],"estimated_live_biomass_kg":live_biomass,
+        "biometry_history":history_for_display[:20],"flagged_biometry_records":sum(1 for item in history if item.get("quality_flag")),"estimated_live_biomass_kg":live_biomass,
         "accumulated_direct_cost":accumulated_cost,"estimated_cost_per_live_kg":estimated_cost_per_live_kg,
         "source_estimated_months": int(lot_payload["meses_ciclo_estimado"]) if lot_payload.get("meses_ciclo_estimado") is not None else None,
         "biomass_status":"ESTIMATED" if latest else "NO_BIOMETRY",
