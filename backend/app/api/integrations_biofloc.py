@@ -185,7 +185,7 @@ def _number(value):
 def _record_values(entity: str, row: dict, cycle_by_id: dict[str, str], reference_cycle_by_key: dict[str, str], product_units: dict[str, str]):
     source_id = row.get("id") if row.get("id") is not None else row.get("producto_id")
     if source_id is None:
-        return None
+        raise HTTPException(status_code=502, detail=f"El recurso {entity} contiene un registro sin identificador al normalizarlo.")
     cycle_id = row.get("lote_id")
     if cycle_id is None and entity == "movimientos_inventario":
         ref_type = row.get("referencia_tipo")
@@ -1175,6 +1175,14 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                     "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
                     "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
                 write_count += 1
+
+        # A complete validated snapshot must persist exactly one mirror row per source row.
+        # Never publish SUCCEEDED if normalization silently drops a record.
+        if write_count != read_count:
+            raise HTTPException(
+                status_code=502,
+                detail=f"El espejo recibió {write_count} de {read_count} registros fuente; se abortó la sincronización.",
+            )
 
         # Complete source lists allow safe tombstoning; never delete history or allocations.
         mark_missing_source_records(
