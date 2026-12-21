@@ -111,8 +111,8 @@ def activate_user(payload: ActivateUser, db: Session = Depends(get_db)):
     token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
     row = db.execute(
-        __import__("sqlalchemy").text("""
-            SELECT id,user_id FROM user_activation_invites
+        text("""
+            SELECT id,user_id,business_id FROM user_activation_invites
             WHERE token_hash=:token_hash AND used_at IS NULL AND revoked_at IS NULL
               AND expires_at>:now
             FOR UPDATE
@@ -125,9 +125,7 @@ def activate_user(payload: ActivateUser, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="La cuenta no está disponible.")
     membership = db.scalar(select(BusinessMembership).where(
         BusinessMembership.user_id == user.id,
-        BusinessMembership.business_id == db.execute(
-            text("SELECT business_id FROM user_activation_invites WHERE id=:id"), {"id": str(row["id"])}
-        ).scalar_one(),
+        BusinessMembership.business_id == row["business_id"],
     ))
     if membership is None or membership.is_active:
         raise HTTPException(status_code=400, detail="La invitación no corresponde a una cuenta pendiente.")
