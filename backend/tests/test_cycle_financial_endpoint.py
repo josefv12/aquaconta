@@ -86,6 +86,8 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
         },
         {"amount": Decimal("353301.20"), "movements": 17},
         {"amount": Decimal("150.00"), "movements": 2},
+        {"amount": Decimal("750.00"), "movements": 3},
+        {"amount": Decimal("250.00"), "movements": 1},
         [],
     ])
 
@@ -97,6 +99,10 @@ def test_cycle_financial_returns_accumulated_monthly_and_explicit_missing_projec
     assert result["monthly"]["biofloc_inventory_consumption"] == Decimal("353301.20")
     assert result["monthly"]["biofloc_issue_movements"] == 17
     assert result["monthly"]["accounting_posted_cost"] == Decimal("2500.00")
+    assert result["accumulated"]["allocated_biofloc_expenses"] == Decimal("750.00")
+    assert result["accumulated"]["allocated_biofloc_expense_movements"] == 3
+    assert result["monthly"]["biofloc_allocated_expenses"] == Decimal("250.00")
+    assert result["monthly"]["biofloc_allocated_expense_movements"] == 1
     assert result["projected"]["status"] == "NO_ACTIVE_CYCLE_BUDGET"
     assert result["projected"]["budgets"] == []
     assert result["projected"]["complete_through_harvest"] is False
@@ -132,6 +138,8 @@ def test_cycle_financial_projection_uses_active_cycle_budget_and_remaining_balan
             "month_cost": Decimal("0"),
             "month_revenue": Decimal("0"),
         },
+        {"amount": Decimal("0"), "movements": 0},
+        {"amount": Decimal("0"), "movements": 0},
         {"amount": Decimal("0"), "movements": 0},
         {"amount": Decimal("0"), "movements": 0},
         [{
