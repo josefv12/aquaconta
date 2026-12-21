@@ -177,3 +177,28 @@ Se añadió una barrera explícita para impedir que una sincronización se marqu
 La diferencia histórica 707/706 sigue sin causa raíz demostrada. No se corrigieron manualmente sus contadores, no se repitió una sincronización sobre la base principal para alterar el histórico y no se hicieron escrituras manuales en Neon. La nueva barrera protege ejecuciones futuras; no demuestra por sí sola qué ocurrió en las ejecuciones históricas.
 
 Los servicios E2E de Render todavía muestran como último deploy el commit `6e7bf765`, no los commits anteriores de esta corrección. La CI verde no equivale a despliegue ni a validación visual autenticada con datos reales. Producción permanece sin cambios.
+
+
+## 11. Validación E2E en Render — 21/12/2026
+
+Se publicaron los servicios E2E con el commit `33a5308835e89ea3758cfefcf01667868473b18c`:
+
+- API `aquaconta-e2e-api-20261220`: deploy `dep-dckilnc0916s73e26j5g`, estado LIVE; Render registró `GET /api/v1/health` con HTTP 200. Este endpoint ejecuta `SELECT 1`, por lo que la conexión de base de datos E2E respondió correctamente.
+- Web `aquaconta-e2e-web-20261220`: deploy `dep-dckilnu1egvs73esma60`, estado LIVE.
+- CI del código de integración: runs #1039 y #1041, ambos con frontend y backend exitosos.
+
+### Límite de la prueba real
+
+La API E2E tiene configurada `BIOFLOC_BASE_URL`, pero no tiene `BIOFLOC_INTEGRATION_EMAIL` ni `BIOFLOC_INTEGRATION_PASSWORD`. Producción sí tiene esas variables. Por seguridad no se copiaron credenciales de producción al entorno de pruebas. Por tanto:
+
+- [x] Despliegue API E2E y health check con DB.
+- [x] Despliegue web E2E.
+- [x] CI backend/frontend y Playwright con fixtures.
+- [ ] Sincronización autenticada desde un BIOFLOC staging con cuenta técnica independiente.
+- [ ] Validación de la pantalla del ciclo con datos espejo reales de staging.
+
+La prueba autenticada real requiere una cuenta técnica de Biofloc staging independiente y sus credenciales configuradas en Render E2E. No se deben reutilizar secretos productivos.
+
+### Liberación
+
+El PR #1 se marcó como Ready for review, ya no está en Draft. Se mantiene sin fusionar hasta completar el recorrido autenticado de staging y confirmar la aceptación funcional. Los servicios productivos permanecen sin cambios; no se ha desplegado este commit en producción.
