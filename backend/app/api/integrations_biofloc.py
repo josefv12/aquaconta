@@ -173,13 +173,11 @@ def estimate_mortality_biomass(
         "average_weight_g": initial_weight_g,
         "reference_source": "PESO_INICIAL_LOTE",
     } if stocking_date and initial_weight_g > 0 else None)
-    reference_rows = ([initial_reference] if initial_reference else []) + valid_biometrics
-
     for mortality in mortality_rows:
         occurred_at = mortality.get("occurred_at") or mortality.get("event_date")
         mortality_date = _as_date(occurred_at)
         candidates = []
-        for biometric in reference_rows:
+        for biometric in valid_biometrics:
             biometric_date = _as_date(biometric.get("measured_at"))
             if mortality_date and biometric_date:
                 candidates.append((
@@ -188,7 +186,12 @@ def estimate_mortality_biomass(
                     biometric_date,
                     biometric,
                 ))
-        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else None
+        # Respect the requested method: use the closest valid biometry whenever
+        # one can be dated. The initial lot weight is only a fallback when no
+        # usable biometric reference exists for this mortality event.
+        nearest = min(candidates, key=lambda item: (item[0], item[1]))[3] if candidates else (
+            initial_reference if mortality_date and initial_reference else None
+        )
         nearest_date = _as_date(nearest.get("measured_at")) if nearest else None
         reference_weight = nearest["average_weight_g"] if nearest else None
         fish_count = Decimal(str(mortality.get("quantity") or 0))
