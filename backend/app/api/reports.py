@@ -524,7 +524,6 @@ def cash_flow(
             JournalEntry.entry_date >= start_date,
             JournalEntry.entry_date <= end_date,
             Voucher.status.in_(["POSTED", "REVERSED"]),
-            ChartOfAccount.is_active.is_(True),
         )
         .order_by(JournalEntry.entry_date, Voucher.voucher_number, ChartOfAccount.code)
     ).all()
