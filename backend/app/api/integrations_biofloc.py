@@ -64,6 +64,20 @@ def _count_source_records(entities: dict[str, list[dict]]) -> int:
     return sum(len(rows) for rows in entities.values())
 
 
+def _validate_sync_write_counts(read_counts: dict[str, int], write_counts: dict[str, int]) -> None:
+    """Fail closed with per-entity diagnostics if any fetched source row was not mirrored."""
+    mismatches = {
+        entity: {"read": count, "written": write_counts.get(entity, 0)}
+        for entity, count in read_counts.items()
+        if count != write_counts.get(entity, 0)
+    }
+    if mismatches:
+        detail = ", ".join(
+            f"{entity}: {counts['written']}/{counts['read']}" for entity, counts in sorted(mismatches.items())
+        )
+        raise HTTPException(status_code=502, detail=f"El espejo no guardó todos los registros fuente ({detail}); se abortó la sincronización.")
+
+
 def _validate_source_rows(rows: object, entity: str) -> list[dict]:
     """Fail closed unless an endpoint returned a complete, well-formed list."""
     if not isinstance(rows, list):
@@ -1089,6 +1103,8 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
             "ventas": _request_json("/api/v1/ventas/", token=token),
         }
         entities = {name: _validate_source_rows(rows, name) for name, rows in entities.items()}
+        read_counts = {name: len(rows) for name, rows in entities.items()}
+        write_counts = {name: 0 for name in entities}
         read_count = _count_source_records(entities)
 
         # Fetch every cycle cost snapshot before the mirror-write transaction.
@@ -1175,14 +1191,10 @@ def sync_biofloc(ctx: AuthContext = Depends(get_auth_context), db: Session = Dep
                     "cycle_id":source_cycle_id,"tank_id":tank_id,"event_date":event_date,
                     "quantity":quantity,"unit":unit,"amount":amount,"payload":json.dumps(row, default=str)})
                 write_count += 1
+                write_counts[entity] += 1
 
-        # A complete validated snapshot must persist exactly one mirror row per source row.
-        # Never publish SUCCEEDED if normalization silently drops a record.
-        if write_count != read_count:
-            raise HTTPException(
-                status_code=502,
-                detail=f"El espejo recibió {write_count} de {read_count} registros fuente; se abortó la sincronización.",
-            )
+        # Validate per-entity counts so a mismatch identifies the affected source resource.
+        _validate_sync_write_counts(read_counts, write_counts)
 
         # Complete source lists allow safe tombstoning; never delete history or allocations.
         mark_missing_source_records(
