@@ -308,7 +308,9 @@ def test_authenticated_accounting_workflows_end_to_end(monkeypatch):
         interest_partial = str((Decimal(interest) / Decimal("2")).quantize(Decimal("0.01")))
         principal_remaining = str((Decimal(principal) - Decimal(principal_partial)).quantize(Decimal("0.01")))
         interest_remaining = str((Decimal(interest) - Decimal(interest_partial)).quantize(Decimal("0.01")))
-        partial_total = str((Decimal(principal_partial) + Decimal(interest_partial)).quantize(Decimal("0.01")))
+        first_payment_total = str((Decimal(principal_partial) + Decimal(interest_partial)).quantize(Decimal("0.01")))
+        second_payment_total = str((Decimal(principal_remaining) + Decimal(interest_remaining)).quantize(Decimal("0.01")))
+        partial_total = first_payment_total
         partial_voucher = _posted_voucher(
             client, headers, period_id, today, accounts,
             [("2201", principal_partial, "0", "Abono parcial capital"),
