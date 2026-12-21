@@ -232,3 +232,26 @@ Se completó una ampliación del recorrido financiero por ciclo:
 Commits de esta ampliación: `99ac6a16`, `3418c8ed`, `580898be`, `41bc0c2b`, `94d2b075`, `5a5d01e4`.
 
 GitHub Actions run #1057 y #1058 (commit `41bc0c2b`) finalizaron con backend y frontend SUCCESS. La validación de la última ampliación de precarga de biomasa está en curso; no se declara todavía aprobada hasta que termine CI.
+
+
+## Addendum de verificación de producción — 21/12/2026
+
+Este addendum prevalece sobre cualquier estado histórico anterior de este documento que mencione PR abierto, rama sin fusionar o producción no desplegada.
+
+### Estado actual comprobado
+- La rama `main` contiene el commit funcional/documental `cf9d945a0a68eb68caf4af2704239bd449b6b329`; PR #1 fue fusionado.
+- GitHub Actions run #1063 (ID `50832760382`) terminó SUCCESS. Job backend: compilación y migraciones de PostgreSQL efímero correctas, **169 pruebas aprobadas**. Job frontend: `npm audit`, build y browser smoke tests Playwright correctos.
+- Render producción API `srv-dchdatuk1f9s73a1ia6g`: deploy `dep-dckk8f2fngtc7395udog`, LIVE, commit `cf9d945a0a68eb68caf4af2704239bd449b6b329`.
+- Render producción Web `srv-dchikdmq1p3s73clst30`: deploy `dep-dckk8ftbedkc73b074pg`, LIVE, mismo commit.
+- Neon producción: 706 filas en `biofloc_source_records`, distribuidas en 10 entidades; 1 ciclo espejo; 1 snapshot de costos; 0 filas con `source_missing_since`.
+- Las últimas sincronizaciones exitosas registran `records_read=707` y `records_written=707`. El código cuenta 706 filas fuente y un snapshot de costo por separado dentro de los escritos. La diferencia no indica una fila fuente faltante: `records_written` incluye el snapshot adicional.
+
+### Alcance real y límites pendientes
+- El espejo actual tiene filas en acondicionamientos Biofloc, alimentación, aplicaciones Biofloc, biometrías, categorías de gasto, compras, lotes, mortalidades, movimientos de inventario y productos. No tiene filas observadas en gastos, cosechas ni ventas; no se puede afirmar que esos flujos estén operando con movimientos reales.
+- La CI valida flujos financieros con una base PostgreSQL efímera. La base productiva no tiene documentos de cartera, préstamos, conciliaciones ni presupuestos, por lo que esos módulos no han sido aceptados con transacciones reales de negocio.
+- Las pruebas Playwright de integración Biofloc usan fixtures; no prueban una sesión autenticada completa contra el espejo real de producción.
+- No se han creado transacciones sintéticas en la base productiva.
+- La aceptación profesional de políticas contables piscícolas requiere revisión de un contador competente. No se debe presentar la aplicación como certificada contablemente sin esa revisión.
+
+### Resultado
+La entrega técnica está desplegada y la CI actual está verde. La aceptación operativa integral con datos reales y la certificación de políticas contables permanecen condicionadas a datos fuente y revisión profesional; no deben marcarse como terminadas por inferencia.
