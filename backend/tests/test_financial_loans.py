@@ -71,3 +71,12 @@ def test_voucher_account_movement_rejects_unknown_side():
     from app.api.financial_loans import _account_movement
     with pytest.raises(ValueError):
         _account_movement(Decimal("100.00"), Decimal("0.00"), "BOTH")
+
+
+def test_pending_reclassification_draft_blocks_a_second_draft_for_same_date():
+    from app.api.financial_loans import _reclassification_draft_blocks
+
+    assert _reclassification_draft_blocks("DRAFT")
+    assert not _reclassification_draft_blocks("POSTED")
+    assert not _reclassification_draft_blocks("REVERSED")
+    assert not _reclassification_draft_blocks(None)
