@@ -34,15 +34,7 @@ def get_auth_context(request: Request, credentials: HTTPAuthorizationCredentials
         raise HTTPException(status_code=401, detail="La sesión ya no tiene acceso a esta empresa.")
     if membership.role == 'INTEGRATION_OPERATOR':
         path = request.url.path
-        allowed_get = (
-            path.endswith('/integrations/biofloc/status')
-            or path.endswith('/integrations/biofloc/expenses')
-            or path.endswith('/integrations/biofloc/inventory')
-            or path.endswith('/integrations/biofloc/inventory/valuation')
-            or path.endswith('/integrations/biofloc/inventory/kardex')
-            or path.endswith('/integrations/biofloc/cycles/comparison')
-            or '/integrations/biofloc/cycles/' in path
-        )
+        allowed_get = path.endswith('/integrations/biofloc/status')
         allowed_post = path.endswith('/integrations/biofloc/sync')
         if not ((request.method == 'GET' and allowed_get) or (request.method == 'POST' and allowed_post)):
             raise HTTPException(status_code=403, detail='El rol de integración solo permite consultar Biofloc y ejecutar sincronizaciones.')
