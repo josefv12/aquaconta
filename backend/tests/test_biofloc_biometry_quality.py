@@ -40,3 +40,36 @@ def test_missing_average_weight_is_flagged_and_excluded():
 
     assert [row["id"] for row in valid] == ["2"]
     assert rows[0]["quality_flag"] == "PESO_NO_CALCULABLE"
+
+
+def test_six_calendar_month_fallback_preserves_month_end():
+    from datetime import date
+
+    from app.api.integrations_biofloc import cycle_harvest_target_date
+
+    assert cycle_harvest_target_date(date(2026, 10, 31), None) == date(2027, 4, 30)
+
+
+def test_source_estimated_harvest_date_takes_precedence_over_fallback():
+    from datetime import date
+
+    from app.api.integrations_biofloc import cycle_harvest_target_date
+
+    assert cycle_harvest_target_date(date(2026, 10, 14), None, date(2027, 4, 14)) == date(2027, 4, 14)
+
+
+def test_actual_closing_date_takes_precedence_over_estimates():
+    from datetime import date
+
+    from app.api.integrations_biofloc import cycle_harvest_target_date
+
+    assert cycle_harvest_target_date(date(2026, 10, 14), date(2027, 3, 28), date(2027, 4, 14)) == date(2027, 3, 28)
+
+
+def test_missing_feed_dates_are_reported_only_inside_observed_interval():
+    from datetime import date
+
+    from app.api.integrations_biofloc import missing_dates_in_range
+
+    recorded = {date(2026, 11, 27), date(2026, 11, 29), date(2026, 11, 30)}
+    assert missing_dates_in_range(date(2026, 11, 27), date(2026, 11, 30), recorded) == [date(2026, 11, 28)]
