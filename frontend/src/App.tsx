@@ -18,14 +18,32 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 const sections: { title: string; items: NavItem[] }[] = [
   { title: 'GENERAL', items: [{ label: 'Panel principal', icon: LayoutDashboard }, { label: 'Ciclos productivos', icon: Fish }] },
   { title: 'FINANZAS', items: [{ label: 'Caja y bancos', icon: Wallet }, { label: 'Conciliación bancaria', icon: ArrowLeftRight }, { label: 'Clientes y proveedores', icon: Users }, { label: 'Movimientos', icon: ArrowLeftRight }, { label: 'Cuentas por cobrar', icon: ArrowDownLeft }, { label: 'Cuentas por pagar', icon: ArrowUpRight }, { label: 'Costos de producción', icon: Package }, { label: 'Gastos', icon: Banknote }, { label: 'Gastos Biofloc', icon: Package }, { label: 'Presupuestos', icon: ChartNoAxesCombined }, { label: 'Obligaciones financieras', icon: Landmark }] },
-  { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },\n  { title: 'ADMINISTRACIÓN', items: [{ label: 'Usuarios', icon: Users }] },
+  { title: 'CONTABILIDAD', items: [{ label: 'Plan de cuentas', icon: BookOpen }, { label: 'Comprobantes', icon: BookOpen }, { label: 'Informes financieros', icon: ChartNoAxesCombined }] },
+  { title: 'ADMINISTRACIÓN', items: [{ label: 'Usuarios', icon: Users }] },
 ]
 const money = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 })
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null)
+  if (window.location.pathname === '/activar-cuenta') return <ActivateAccountPage />
   if (!session) return <LoginScreen onLogin={setSession} />
   return <Dashboard session={session} onLogout={() => setSession(null)} />
+}
+
+function ActivateAccountPage() {
+  const token = new URLSearchParams(window.location.search).get('token') || ''
+  const [password,setPassword]=useState('')
+  const [confirm,setConfirm]=useState('')
+  const [error,setError]=useState('')
+  const [done,setDone]=useState(false)
+  const [saving,setSaving]=useState(false)
+  async function submit(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();setError('')
+    if(password!==confirm){setError('Las contraseñas no coinciden.');return}
+    setSaving(true)
+    try{const response=await fetch(API_URL+'/users/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token,password})});const body=await response.json();if(!response.ok)throw new Error(body.detail||'No fue posible activar la cuenta.');setDone(true)}catch(e){setError(e instanceof Error?e.message:'Error de conexión.')}finally{setSaving(false)}
+  }
+  return <div className="login-shell"><div className="login-card"><div className="login-brand"><div className="brand-mark"><Fish size={24}/></div><div><strong>AquaConta</strong><small>ACTIVACIÓN DE CUENTA</small></div></div>{done?<><div className="login-copy"><span>CUENTA ACTIVADA</span><h1>Ya puedes ingresar.</h1><p>Tu contraseña quedó configurada de forma segura.</p></div><a className="login-submit activate-link" href="/">Ir al inicio de sesión</a></>:<><div className="login-copy"><span>ACCESO SEGURO</span><h1>Activa tu cuenta.</h1><p>Elige una contraseña de al menos 12 caracteres. Este enlace es de un solo uso.</p></div><form className="login-form" onSubmit={submit}><label>Nueva contraseña<input type="password" minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><label>Confirmar contraseña<input type="password" minLength={12} maxLength={128} autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} required/></label>{error&&<div className="login-error">{error}</div>}<button className="login-submit" disabled={saving||!token}>{saving?'Activando…':'Activar cuenta'}</button></form></>}</div></div>
 }
 
 function LoginScreen({ onLogin }: { onLogin: (session: Session) => void }) {
