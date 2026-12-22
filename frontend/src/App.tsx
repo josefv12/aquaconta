@@ -157,7 +157,6 @@ function BioflocExpensesPage({token}:{token:string}) {
   const [notice,setNotice]=useState("")
   const [selectedRecord,setSelectedRecord]=useState("")
   const [targetCycle,setTargetCycle]=useState("")
-  const [allocationMode,setAllocationMode]=useState("EQUAL")
   const [amount,setAmount]=useState("")
   const [notes,setNotes]=useState("")
   const [editing,setEditing]=useState<string|null>(null)
@@ -198,7 +197,7 @@ function BioflocExpensesPage({token}:{token:string}) {
     try{
       const response=await fetch(`${API_URL}/integrations/biofloc/expenses/${selectedRecord}/allocations/automatic`,{
         method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
-        body:JSON.stringify({method:allocationMode,notes:notes||null})
+        body:JSON.stringify({method:"EQUAL",notes:notes||null})
       })
       const body=await response.json();if(!response.ok)throw new Error(body.detail||"No se pudo distribuir el gasto.")
       setNotice(`Gasto distribuido entre ${body.active_cycles} ciclos activos. Total asignado: ${money.format(Number(body.total))}.`)
