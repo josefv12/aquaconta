@@ -127,7 +127,7 @@ function Dashboard({ session, onLogout }: { session: Session; onLogout: () => vo
         <div className="dashboard-grid"><section className="panel chart-panel"><div className="panel-heading"><div><h2>Resumen del periodo</h2><p>Valores calculados desde comprobantes contabilizados</p></div><span className="muted-tag">{period}</span></div><div className="dashboard-period-summary"><div><span>Ingresos</span><b>{money.format(dashboardData?.revenue||0)}</b></div><div><span>Costos y gastos</span><b>{money.format(dashboardData?.expenses||0)}</b></div><div><span>Resultado operativo aproximado</span><b>{money.format((dashboardData?.revenue||0)-(dashboardData?.expenses||0))}</b></div></div><p className="cash-note">El resultado es una lectura del estado de resultados para el rango seleccionado; no sustituye el cierre contable ni incluye movimientos no contabilizados.</p></section><section className="panel"><div className="panel-heading"><div><h2>Ciclos productivos</h2><p>Datos sincronizados desde Biofloc ERP</p></div><button className="text-button" onClick={() => setActive('Ciclos productivos')}>Ver ciclos →</button></div>{dashboardLoading?<div className="table-empty">Consultando ciclos…</div>:!dashboardData?.cycles.length?<div className="empty-state"><div className="empty-icon"><Fish size={24}/></div><b>No hay ciclos sincronizados</b><span>Ejecuta la sincronización desde el módulo de ciclos.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Ciclo</th><th>Estado</th><th>Costo directo</th><th>Kg cosechados</th></tr></thead><tbody>{dashboardData.cycles.filter(c=>String(c.status).toUpperCase()==='ACTIVO').slice(0,6).map((c,i)=><tr key={c.cycle_code+i}><td><b>{c.cycle_code}</b></td><td>{c.status}</td><td>{c.direct_cost?money.format(Number(c.direct_cost)):'—'}</td><td>{c.harvested_kg?Number(c.harvested_kg).toLocaleString('es-CO'):'—'}</td></tr>)}</tbody></table></div>}</section></div>
         <section className="panel activity-panel"><div className="panel-heading"><div><h2>Movimientos recientes</h2><p>Últimos movimientos contabilizados en caja y bancos</p></div><button className="text-button" onClick={() => setActive('Caja y bancos')}>Ver caja y bancos →</button></div>{dashboardLoading?<div className="table-empty">Consultando movimientos…</div>:!dashboardData?.movements.length?<div className="table-empty"><div className="empty-icon small"><ArrowLeftRight size={19}/></div><span>No hay movimientos de caja o bancos contabilizados.</span></div>:<div className="accounts-table-wrap"><table className="accounts-table"><thead><tr><th>Fecha</th><th>Comprobante</th><th>Descripción</th><th>Cuenta</th><th>Valor neto</th></tr></thead><tbody>{dashboardData.movements.map(m=><tr key={m.id}><td>{m.date}</td><td>#{m.voucher_number}</td><td>{m.memo||m.description}</td><td>{m.account_name}</td><td className={Number(m.amount)>=0?'cash-positive':'cash-negative'}>{money.format(Number(m.amount))}</td></tr>)}</tbody></table></div>}</section>
         <footer>AquaConta <span>•</span> Gestión financiera y contable <span>•</span> COP</footer>
-        </> : <section className="panel module-placeholder"><div className="eyebrow">MÓDULO EN CONSTRUCCIÓN</div><h2>{active}</h2><p>Este módulo está en el plan de desarrollo de AquaConta. Seguiremos habilitándolo por etapas.</p></section>}
+        </> : <section className="panel module-placeholder"><div className="eyebrow">AQUACONTA</div><h2>{active}</h2><p>Este apartado aún no tiene una pantalla conectada. Los módulos financieros disponibles están en el menú principal.</p></section>}
       </div>
     </main>
   </div>
@@ -157,6 +157,7 @@ function BioflocExpensesPage({token}:{token:string}) {
   const [notice,setNotice]=useState("")
   const [selectedRecord,setSelectedRecord]=useState("")
   const [targetCycle,setTargetCycle]=useState("")
+  const [allocationMode,setAllocationMode]=useState("EQUAL")
   const [amount,setAmount]=useState("")
   const [notes,setNotes]=useState("")
   const [editing,setEditing]=useState<string|null>(null)
@@ -191,6 +192,20 @@ function BioflocExpensesPage({token}:{token:string}) {
     }catch(err){setError(err instanceof Error?err.message:"Error al guardar la asignación.")}
     finally{setSaving(false)}
   }
+  async function createAutomaticAllocation(){
+    if(!selectedRecord)return
+    setSaving(true);setError("");setNotice("")
+    try{
+      const response=await fetch(`${API_URL}/integrations/biofloc/expenses/${selectedRecord}/allocations/automatic`,{
+        method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},
+        body:JSON.stringify({method:allocationMode,notes:notes||null})
+      })
+      const body=await response.json();if(!response.ok)throw new Error(body.detail||"No se pudo distribuir el gasto.")
+      setNotice(`Gasto distribuido entre ${body.active_cycles} ciclos activos. Total asignado: ${money.format(Number(body.total))}.`)
+      setSelectedRecord("");setAmount("");setNotes("");await load()
+    }catch(err){setError(err instanceof Error?err.message:"Error al distribuir el gasto.")}
+    finally{setSaving(false)}
+  }
   async function updateAllocation(recordId:string,allocationId:string){
     setSaving(true);setError("");setNotice("")
     try{
@@ -216,7 +231,7 @@ function BioflocExpensesPage({token}:{token:string}) {
   const destinationLabel=(value:BioflocExpense["destination"])=>value==="CYCLE"?"Costo directo de ciclo":value==="TANK_PENDING"?"Estanque · pendiente":"Gasto general"
   const allocatable=(item:BioflocExpense)=>item.destination!=="CYCLE"&&Number(item.remaining_to_allocate)>0
   return <div>
-    <div className="page-heading"><div><div className="eyebrow">FINANZAS · INTEGRACIÓN BIOFLOC</div><h1>Gastos</h1><p>Gastos originales y distribución manual entre ciclos productivos.</p></div><button className="text-button" onClick={()=>void load()} disabled={loading||saving}>Actualizar ↻</button></div>
+    <div className="page-heading"><div><div className="eyebrow">FINANZAS · INTEGRACIÓN BIOFLOC</div><h1>Gastos</h1><p>Gastos originales de Biofloc y distribución porcentual entre ciclos productivos.</p></div><button className="text-button" onClick={()=>void load()} disabled={loading||saving}>Actualizar ↻</button></div>
     {error&&<div className="login-error account-alert">{error}</div>}{notice&&<div className="notice">{notice}</div>}
     {loading?<section className="panel"><p>Consultando gastos sincronizados…</p></section>:data?<>
       <div className="notice"><Activity size={17}/><span>{data.allocation_note}</span></div>
@@ -226,15 +241,21 @@ function BioflocExpensesPage({token}:{token:string}) {
         <Metric title="Pendiente por estanque" value={money.format(Number(data.totals.tank_pending))} icon={<Package/>} note="Sin distribuir" tone="orange"/>
         <Metric title="Gastos generales" value={money.format(Number(data.totals.general))} icon={<Wallet/>} note="Sin lote ni estanque" tone="purple"/>
       </section>
-      <section className="panel"><div className="panel-heading"><div><h2>Distribución registrada</h2><p>Asignaciones manuales que no superan el valor de cada gasto.</p></div></div>
-        <div className="metric-grid"><Metric title="Total asignado" value={money.format(Number(data.totals.allocated))} icon={<Activity/>} note="Distribuido a ciclos" tone="green"/><Metric title="Saldo por asignar" value={money.format(Number(data.totals.unallocated))} icon={<Wallet/>} note="Gastos generales y de estanque" tone="orange"/></div>
-        <form className="account-form" onSubmit={createAllocation}>
+      <section className="panel"><div className="panel-heading"><div><h2>Distribución registrada</h2><p>Distribuciones automáticas por porcentaje igual y ajustes manuales.</p></div></div>
+        <div className="metric-grid"><Metric title="Total asignado" value={money.format(Number(data.totals.allocated))} icon={<Activity/>} note="Porcentajes iguales entre ciclos activos" tone="green"/><Metric title="Saldo por asignar" value={money.format(Number(data.totals.unallocated))} icon={<Wallet/>} note="Gastos generales y de estanque" tone="orange"/></div>
+        <div className="account-form">
           <label>Gasto origen<select required value={selectedRecord} onChange={e=>setSelectedRecord(e.target.value)}><option value="">Selecciona un gasto pendiente</option>{data.items.filter(allocatable).map(item=><option key={item.record_id} value={item.record_id}>{item.date||"Sin fecha"} · {item.description||"Gasto"} · Saldo {money.format(Number(item.remaining_to_allocate))}</option>)}</select></label>
-          <label>Ciclo destino<select required value={targetCycle} onChange={e=>setTargetCycle(e.target.value)}><option value="">Selecciona ciclo</option>{cycles.map(cycle=><option key={cycle.id} value={cycle.id}>{cycle.cycle_code} · {cycle.status}</option>)}</select></label>
-          <label>Valor a asignar<input type="number" min="0.01" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"/></label>
-          <label>Nota (opcional)<input value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Criterio de distribución"/></label>
-          <button className="login-submit" disabled={saving||!selectedRecord||!targetCycle}>{saving?"Guardando…":"Asignar al ciclo"}</button>
-        </form>
+          <div className="cash-note">Distribución automática en partes iguales entre los ciclos activos compatibles. El sistema ajusta los centavos para que el total asignado coincida exactamente con el gasto original.</div>
+          <button type="button" className="login-submit" disabled={saving||!selectedRecord||cycles.length===0} onClick={()=>void createAutomaticAllocation()}>{saving?"Distribuyendo…":"Distribuir por porcentaje igual"}</button>
+          <details><summary>Realizar un ajuste manual</summary>
+            <form className="account-form" onSubmit={createAllocation}>
+              <label>Ciclo destino<select required value={targetCycle} onChange={e=>setTargetCycle(e.target.value)}><option value="">Selecciona ciclo</option>{cycles.map(cycle=><option key={cycle.id} value={cycle.id}>{cycle.cycle_code} · {cycle.status}</option>)}</select></label>
+              <label>Valor a asignar<input type="number" min="0.01" step="0.01" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"/></label>
+              <label>Nota (opcional)<input value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Criterio de distribución"/></label>
+              <button className="login-submit" disabled={saving||!selectedRecord||!targetCycle}>{saving?"Guardando…":"Agregar distribución manual"}</button>
+            </form>
+          </details>
+        </div>
       </section>
       <section className="panel activity-panel"><div className="panel-heading"><div><h2>Registro de gastos</h2><p>Origen Biofloc y saldo de distribución.</p></div></div>
         {data.items.length===0?<div className="empty-state"><div className="empty-icon"><Banknote size={24}/></div><b>No hay gastos sincronizados</b><span>Ejecuta una sincronización desde Ciclos productivos. Si Biofloc no tiene gastos, esta tabla permanecerá vacía.</span></div>:

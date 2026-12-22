@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -375,6 +375,20 @@ class ExpenseAllocationCreate(BaseModel):
     notes: str | None = None
 
 
+class ExpenseAutoAllocationCreate(BaseModel):
+    method: str = Field(default="EQUAL", pattern="^EQUAL$")
+    notes: str | None = None
+
+
+def split_amount_equally(total: Decimal, parts: int) -> list[Decimal]:
+    value = Decimal(str(total)).quantize(Decimal("0.01"))
+    if not value.is_finite() or value <= 0 or parts < 1:
+        raise ValueError("El importe debe ser positivo y debe existir al menos un ciclo activo.")
+    cents = int(value * 100)
+    base, remainder = divmod(cents, parts)
+    return [Decimal(base + (1 if index < remainder else 0)) / Decimal(100) for index in range(parts)]
+
+
 class ExpenseAllocationUpdate(BaseModel):
     amount: Decimal
     notes: str | None = None
@@ -468,7 +482,70 @@ def biofloc_expenses(ctx: AuthContext = Depends(get_auth_context), db: Session =
     return {"items": items, "totals": {
         **totals, "total": sum((totals[k] for k in ("direct_cycle","tank_pending","general")), Decimal("0")),
         "count": len(items)},
-        "allocation_note": "Los gastos asociados a lote ya pertenecen al costo directo. Los gastos de estanque y generales pueden distribuirse manualmente entre ciclos; el total asignado no puede superar el gasto original. No se generan asientos contables."}
+        "allocation_note": "Los gastos asociados a lote ya pertenecen al costo directo. Por defecto, los gastos generales se distribuyen en porcentajes iguales entre todos los ciclos activos y los gastos de estanque entre los ciclos activos de ese estanque. Los centavos se ajustan para que el total concilie exactamente. Se permite ajuste manual y no se generan asientos contables."}
+
+
+@router.post("/expenses/{record_id}/allocations/automatic", summary="Distribuir un gasto por porcentaje entre ciclos activos")
+def create_automatic_expense_allocations(record_id: str, payload: ExpenseAutoAllocationCreate,
+                                         ctx: AuthContext = Depends(get_auth_context), db: Session = Depends(get_db)):
+    _require_allocation(ctx)
+    try:
+        expense = db.execute(text("""
+            SELECT id, amount, source_cycle_id, source_tank_id
+            FROM biofloc_source_records
+            WHERE id=:record_id AND business_id=:business_id AND source_entity='gastos'
+            FOR UPDATE
+        """), {"record_id": record_id, "business_id": str(ctx.business_id)}).mappings().first()
+        if not expense:
+            raise HTTPException(status_code=404, detail="No se encontró el gasto sincronizado.")
+        if _expense_destination(expense["source_cycle_id"], expense["source_tank_id"]) == "CYCLE":
+            raise HTTPException(status_code=409, detail="El gasto ya pertenece directamente a un lote.")
+        existing = db.execute(text("""
+            SELECT id FROM biofloc_expense_allocations
+            WHERE business_id=:business_id AND source_record_id=:record_id
+            LIMIT 1
+        """), {"business_id": str(ctx.business_id), "record_id": record_id}).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="Este gasto ya tiene distribuciones. Modifícalas en lugar de volver a distribuirlo.")
+        cycles = db.execute(text("""
+            SELECT id, source_tank_id FROM production_cycles_mirror
+            WHERE business_id=:business_id AND upper(trim(status))='ACTIVO'
+              AND (:tank_id IS NULL OR source_tank_id=:tank_id)
+            ORDER BY stocking_date NULLS LAST, cycle_code, id
+        """), {"business_id": str(ctx.business_id), "tank_id": expense["source_tank_id"]}).mappings().all()
+        if not cycles:
+            raise HTTPException(status_code=409, detail="No hay ciclos activos compatibles para distribuir este gasto.")
+        total = Decimal(str(expense["amount"] or 0)).quantize(Decimal("0.01"))
+        if not total.is_finite() or total <= 0:
+            raise HTTPException(status_code=422, detail="El gasto no tiene un importe positivo distribuible.")
+        count = len(cycles)
+        split_amounts = split_amount_equally(total, count)
+        allocations = []
+        for cycle, amount in zip(cycles, split_amounts):
+            if amount <= 0:
+                continue
+            row = db.execute(text("""
+                INSERT INTO biofloc_expense_allocations
+                  (business_id,source_record_id,target_cycle_id,amount,notes)
+                VALUES (:business_id,:record_id,:cycle_id,:amount,:notes)
+                RETURNING id, target_cycle_id, amount, notes, created_at
+            """), {"business_id":str(ctx.business_id),"record_id":record_id,
+                   "cycle_id":str(cycle["id"]),"amount":amount,
+                   "notes":payload.notes or f"Distribución automática igualitaria: {count} ciclos; {Decimal(100/count).quantize(Decimal('0.01'))}% aproximado por ciclo."}).mappings().one()
+            allocations.append(dict(row))
+        if sum((Decimal(str(x["amount"])) for x in allocations), Decimal("0.00")) != total:
+            raise HTTPException(status_code=409, detail="La distribución no concilia con el gasto original; se canceló la operación.")
+        db.commit()
+        return {"status":"CREATED","method":"EQUAL","total":total,"active_cycles":count,"allocations":allocations}
+    except HTTPException:
+        db.rollback()
+        raise
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="No fue posible distribuir el gasto automáticamente.") from exc
 
 
 @router.post("/expenses/{record_id}/allocations", summary="Asignar gasto general o de estanque a un ciclo")

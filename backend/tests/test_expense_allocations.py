@@ -1,8 +1,9 @@
 from decimal import Decimal
+from pydantic import ValidationError
 
 import pytest
 
-from app.api.integrations_biofloc import _expense_destination, _validate_allocation_amount
+from app.api.integrations_biofloc import _expense_destination, _validate_allocation_amount, split_amount_equally
 
 
 @pytest.mark.parametrize(
@@ -77,3 +78,31 @@ def test_tank_expense_rejects_cycle_in_different_tank():
 def test_general_expense_can_be_allocated_without_tank_restriction():
     from app.api.integrations_biofloc import _validate_tank_allocation
     _validate_tank_allocation(None, "13")
+
+
+@pytest.mark.parametrize(
+    ("total", "cycles", "expected"),
+    [
+        (Decimal("800000.00"), 4, [Decimal("200000.00")] * 4),
+        (Decimal("100.00"), 3, [Decimal("33.34"), Decimal("33.33"), Decimal("33.33")]),
+        (Decimal("10.01"), 2, [Decimal("5.01"), Decimal("5.00")]),
+    ],
+)
+def test_equal_allocation_splits_exact_cents(total, cycles, expected):
+    actual = split_amount_equally(total, cycles)
+    assert actual == expected
+    assert sum(actual, Decimal("0.00")) == total
+
+
+def test_equal_allocation_rejects_invalid_total_or_no_cycles():
+    with pytest.raises(ValueError):
+        split_amount_equally(Decimal("0"), 2)
+    with pytest.raises(ValueError):
+        split_amount_equally(Decimal("10"), 0)
+
+
+def test_automatic_allocation_requires_equal_method():
+    from app.api.integrations_biofloc import ExpenseAutoAllocationCreate
+    assert ExpenseAutoAllocationCreate().method == "EQUAL"
+    with pytest.raises(ValidationError):
+        ExpenseAutoAllocationCreate(method="REVENUE_WEIGHTED")
